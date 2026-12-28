@@ -53,6 +53,11 @@ type Store struct {
 	cfg  Config
 	st   State
 	hook func(string) // 日志旁路（活动任务收集用），可为 nil
+
+	// state.json 的 (mtime, size)：State() 用它判断「别的进程是否改过」。
+	// 零值表示还没读过，第一次调用必然重读。
+	stMTime time.Time
+	stSize  int64
 }
 
 func LoadStore(p Paths) (*Store, error) {
@@ -95,7 +100,36 @@ func (s *Store) Config() Config {
 	return s.cfg
 }
 
+// State 返回运行时状态。
+//
+// **必须按磁盘 mtime 失效重读**，不能只返回内存副本：
+//   · `bunmgr ensure-runtime` 是**另一个进程**（cmd/main 的 start 分支后台起的），
+//     它写 state.json 时主面板进程的内存副本还是旧的；
+//   · 实测后果：自检页报「state 与磁盘一致 FAIL，state.current= 空 / 磁盘=1.5.0」，
+//     面板概览也不显示来源镜像——数据是对的，只是读的是自己的旧缓存。
+//
+// 判据用 (mtime, size) 而不是只看内容：state.json 很小，重读成本可忽略，
+// 而 mtime 粒度在 ext4 上是纳秒，足以区分两次切换。
 func (s *Store) State() State {
+	s.mu.Lock()
+	fi, err := os.Stat(s.p.State)
+	if err == nil && fi.ModTime().Equal(s.stMTime) && fi.Size() == s.stSize {
+		st := s.st
+		s.mu.Unlock()
+		return st
+	}
+	s.mu.Unlock()
+
+	if st, err := loadJSON[State](s.p.State); err == nil {
+		s.mu.Lock()
+		s.st = st
+		if fi2, e2 := os.Stat(s.p.State); e2 == nil {
+			s.stMTime, s.stSize = fi2.ModTime(), fi2.Size()
+		}
+		s.mu.Unlock()
+		return st
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.st

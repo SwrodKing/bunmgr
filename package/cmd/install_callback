@@ -55,6 +55,30 @@ emit "面板二进制自检通过：bunmgr $VER"
 if [ -f "$HELPER" ]; then
   bash "$HELPER" ensure >> "$LOG" 2>&1 || true
 fi
+
+# ── 3.5 接管记录：必须赶在平台 linker 覆盖之前 ───────────────────────────────
+# 时序是实测出来的：install_callback 先跑，usr-local-linker 在安装收尾时才覆盖
+# /usr/local/bin/{bun,bunx}。本脚本以包用户身份运行，**建不了链接但看得到**，
+# 所以「记下原指向」只能在这里做。错过这个窗口，原指向永久丢失——
+# 2026-12-28 实测：装完 /usr/local/bin/bun 从 bunjs 变成 bunmgr，
+# 而 preserved-usr-local-bin-* 一个都没有，卸载后无法还原。
+for b in bun bunx; do
+  LINK="/usr/local/bin/$b"
+  REC="$PKGVAR/preserved-usr-local-bin-$b"
+  # 已有记录就不覆盖：反复升级/重装要保持「最初的那一份」原指向，
+  # 否则第二次安装会把「上一次的我们自己」当成原指向记下来。
+  [ -s "$REC" ] && continue
+  if [ -L "$LINK" ]; then
+    case "$(readlink -f "$LINK" 2>/dev/null || true)" in
+      *"/@appcenter/$APPNAME/"*|"/var/apps/$APPNAME/"*) continue ;;
+    esac
+    printf '%s\n' "$(readlink "$LINK" 2>/dev/null)" > "$REC" 2>/dev/null || true
+    emit "接管记录：$LINK 原指向 $(readlink "$LINK" 2>/dev/null)（记录在 $REC）"
+  elif [ -e "$LINK" ]; then
+    printf '%s\n' "$LINK" > "$REC" 2>/dev/null || true
+    emit "接管记录：$LINK 是真实文件而非链接，已记进 $REC"
+  fi
+done
 for b in bun bunx; do
   if [ -L "/usr/local/bin/$b" ] && \
      [ "$(readlink -f "/usr/local/bin/$b" 2>/dev/null)" = "$(readlink -f "$APPDEST/bin/$b" 2>/dev/null)" ]; then
