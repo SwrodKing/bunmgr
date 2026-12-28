@@ -176,21 +176,27 @@ jobs:
           WANT: 54b97fa7b70968c4d05c79840f5daeff508957d0bb2062fdb0376d00d9615c93
         run: |
           set -euo pipefail
-          # 两个候选地址：FnFactory 的 tools/fnpack-linux-amd64 是一个指向
-          # fpk-builder/bin/ 的符号链接，raw 会跟到实体；第二条是实体路径，作兜底。
-          ok=0
-          for u in \
-            "https://raw.githubusercontent.com/bekafka/FnFactory/main/tools/fnpack-linux-amd64" \
-            "https://raw.githubusercontent.com/bekafka/FnFactory/main/fpk-builder/bin/fnpack-linux-amd64"; do
-            if curl -fsSL --retry 3 -m 180 -o ./fnpack "$u"; then
-              got="$(sha256sum ./fnpack | awk '{print $1}')"
-              if [ "$got" = "$WANT" ]; then ok=1; break; fi
-              echo "sha256 不符（$u）：期望 $WANT 实际 $got"
-            fi
-          done
-          [ "$ok" = 1 ] || { echo "::error::取不到可用的 fnpack"; exit 1; }
+          # fnpack 从**本仓库**取（tools/vendor/），不依赖上游仓库能否下载。
+          #
+          # 为什么不用 bekafka/FnFactory 的 tools/fnpack-linux-amd64：
+          # 那个路径在它仓库里是**符号链接**（34 字节文本 "fpk-builder/bin/fnpack-linux-amd64"），
+          # 而它指向的 fpk-builder/ 在仓库里并不存在——raw 取到的是链接文本，
+          # API contents 对实体路径返 404，sparse clone 也查不到目录。
+          # 实测（2026-12-28）三条通道全部拿不到 3.7 MB 的 ELF。
+          #
+          # 所以把同一个二进制随仓库分发。sha256 与 FnFactory/tools/SHA256SUMS 的
+          # 声明值逐字节一致，来源可追溯；校验照旧，不因「自家文件」放宽。
+          src=tools/vendor/fnpack-linux-amd64
+          [ -f "$src" ] || { echo "::error::仓库里没有 $src"; exit 1; }
+          cp "$src" ./fnpack
+          got="$(sha256sum ./fnpack | awk '{print $1}')"
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::fnpack sha256 不符：期望 $WANT 实际 $got（弯道：文件被改动过？）"
+            exit 1
+          fi
           chmod +x ./fnpack
           ./fnpack --help >/dev/null
+          echo "✓ fnpack sha256=$got"
 
       - uses: actions/download-artifact@v8
         with:
