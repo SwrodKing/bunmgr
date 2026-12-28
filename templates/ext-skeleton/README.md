@@ -12,6 +12,12 @@
 
 其余（`config/privilege`、`config/resource`、`cmd/*`、`wizard/*`、`app/ui/config`）按需调整，不做也能装。
 
+> **`wizard/uninstall` 是有代价的**：包内一旦有它，`appcenter-cli uninstall` 会拒绝执行
+> （报 `please uninstall it from Web UI`，且 `uninstall` 子命令不接受 `-e`，喂不进向导参数），
+> 只能从面板卸。实测把 `/var/apps/<App>/wizard` 临时移开后立刻卸载成功。
+> 扩展的注册清单随包走，卸载不需要任何回调注销，所以**绝大多数扩展不需要 `wizard/uninstall`**——
+> 校本骨架默认不带它。确实要在卸载时询问什么，再加 `wizard/uninstall`。
+
 ## 出包
 
 ```bash

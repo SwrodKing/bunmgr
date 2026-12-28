@@ -171,6 +171,7 @@ app/bin/<id>             # 扩展进程本体
 | 2 | 有依赖方时能否卸载被依赖方 | **无任何保护**。`Uninstall checking` 只打印一行就继续，`Application [victim] uninstall success`，包目录已删，依赖方的依赖列变成悬空名字 |
 | 3 | 依赖未装时 `install-fpk` | **硬失败**，不自动拉依赖。返回码仍是 0，只能靠文案判定 |
 | 4 | 生命周期脚本能否阻断卸载 | **不能**。`uninstall_init` 与 `uninstall_callback` 双双 `exit 1`，卸载照样执行完毕 |
+| 5 | CLI 卸载为何报「请从 Web UI 卸载」 | **成因是包内有 `wizard/uninstall`**。`appcenter-cli uninstall` 不接受 `-e`（`unknown shorthand flag: 'e'`），喂不进向导参数，于是拒绝执行。把 `/var/apps/<App>/wizard` 临时移开后立刻 `uninstall success`——是**缺参数通道**，不是权限或保护机制 |
 
 ### 7.1 由此推出的硬约束
 
@@ -182,6 +183,10 @@ app/bin/<id>             # 扩展进程本体
 3. **扩展必须自备降级路径**（第六节第 2、3 条）。
 4. **发现不许只依赖一个事实源**。注册清单可能因 fpk 重装丢失，`manifest` 可能因手工改动
    与 payload 不一致——两者取并集，缺一侧只标状态，不判注销。
+5. **不是每个扩展都需要 `wizard/`**。第 5 条的作用是双向的：带 `wizard/uninstall` 的包
+   CLI 卸不掉（只能走 Web UI），自动化流水线与排障都得改成「先移开 wizard 再卸」。
+   扩展若没有必须在卸载时询问的东西（多数没有——注册清单随包走，不需要回调注销），
+   就别提供 `wizard/uninstall`；要提供，就得接受「CLI 装得上、卸不掉」。
 
 ## 八、为什么不做另一种拓扑
 
