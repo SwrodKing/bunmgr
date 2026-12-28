@@ -77,6 +77,22 @@
               "size": 3127476
             }
           }
+        },
+        "0.2.0": {
+          "changelog": "跟随发布 0.2.0",
+          "updated_at": "2026-12-28T10:47:30Z",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/SwrodKing/bunmgr/releases/download/v0.2.0/bunmgr-0.2.0-x86.fpk",
+              "sha256": "5a91e6573adda267398937a28b6abe99da307db49e6d223ae9214392947ab051",
+              "size": 3573323
+            },
+            "arm": {
+              "download_url": "https://github.com/SwrodKing/bunmgr/releases/download/v0.2.0/bunmgr-0.2.0-arm.fpk",
+              "sha256": "5dcf6f6dc26278e1c2cc666c5b7ed28f3ec684ee28ef45061772354f4e978aa5",
+              "size": 3244542
+            }
+          }
         }
       }
     }
