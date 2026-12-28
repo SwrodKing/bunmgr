@@ -1,0 +1,49 @@
+[
+  {
+    "stepTitle": "Bun 管理器 是什么",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "本包<b>不含</b> bun 二进制（上游单文件版解包后约 150 MB，塞进 fpk 会让每次发版都变成 150 MB 下载）。包内只有：<b>面板程序</b>（Go 静态二进制）+ 两个<b>入口 shim</b>。真正的 bun 由面板按镜像地址下载、校验、原子切换，所以「换版本」不需要重装应用。"
+      },
+      {
+        "type": "tips",
+        "helpText": "命令入口 <code>/usr/local/bin/bun</code> 与 <code>/usr/local/bin/bunx</code> 指向包内 shim，shim 每次转发到当前选中的版本。<b>面板停了也能照常敲 bun</b>，两者互不牵连。"
+      }
+    ]
+  },
+  {
+    "stepTitle": "本机调试端口",
+    "items": [
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "本机 API 端口",
+        "initValue": "38201",
+        "rules": [
+          { "required": true, "message": "请填写端口" },
+          { "pattern": "^[0-9]+$", "message": "端口必须是数字" },
+          { "min": 1, "max": 65535, "message": "端口范围 1-65535" }
+        ],
+        "tips": "只绑 127.0.0.1，不对外暴露。桌面入口走飞牛网关的 unix socket，不依赖这个端口；它只是给本机 curl / 自动化脚本用的第二条入口，被占用时面板会记日志并降级为 socket-only，桌面访问不受影响。"
+      }
+    ]
+  },
+  {
+    "stepTitle": "装完会发生什么",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "应用启动时若发现运行时还没装，会<b>后台自动下载最新稳定版</b>（不阻塞安装，也不阻塞面板打开）。进度在桌面「Bun 管理器」→「版本」页可见；网络不通或想换源，在「镜像」页调整优先级后重试即可。"
+      },
+      {
+        "type": "tips",
+        "helpText": "默认内置镜像：<b>npmmirror 二进制镜像</b>（国内首选，实测其 <code>SHASUMS256.txt</code> 与 GitHub 上游逐字节一致）、<b>npmmirror npm 通道</b>（兜底）、<b>GitHub 上游</b>（正源）、两个 GitHub 反代。也可添加自己的地址，模板里带 <code>{version}</code> 占位符即可。"
+      },
+      {
+        "type": "tips",
+        "helpText": "校验规则：多个校验源必须给出<b>同一个 sha256</b> 才允许切换，任一源不一致立即拒绝安装。不做 TOFU 信任，也不因下载超时就放宽校验。"
+      }
+    ]
+  }
+]

@@ -1,0 +1,113 @@
+#!/bin/bash
+# ==============================================================================
+# 安装后：自检 payload、建立命令入口、写 runtime-root 指针。
+#
+# 刻意**不在这里下载 bun 运行时**。原因：
+#   - 运行时资产约 80 MB（zip）/ 150 MB（解包），同步下载会让「安装」看起来卡死，
+#     平台对 install_callback 有时间限制，超时会把一次本来成功的安装判成失败；
+#   - 下载通道本身就是面板要管的事（镜像优先级、校验、失败重试），
+#     把同一套逻辑在 shell 里再写一遍等于两份实现，必然漂移。
+# 补装由 cmd/main 的 start 分支在后台触发（`bunmgr ensure-runtime`），
+# 用户打开面板就能看到进度，失败也能在面板里换镜像重试。
+# ==============================================================================
+set -u
+
+APPNAME="bunmgr"
+PKGVAR="${TRIM_PKGVAR:?}"
+APPDEST="${TRIM_APPDEST:?}"
+LOG="$PKGVAR/info.log"
+TMPLOG="${TRIM_TEMP_LOGFILE:-}"
+HELPER="$APPDEST/bun-link.sh"
+
+emit() {
+  printf '%s - [install] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null || true
+  [ -n "$TMPLOG" ] && printf '[install] %s\n' "$*" >> "$TMPLOG" 2>/dev/null || true
+  echo "[install] $*"
+}
+
+mkdir -p "$PKGVAR" 2>/dev/null || true
+
+# ── 1. payload 完整性（缺任何一件都判安装失败，不装作成功）───────────────────
+missing=""
+for f in "bin/$APPNAME" "bin/bun" "bin/bunx" "bun-link.sh"; do
+  [ -f "$APPDEST/$f" ] || missing="$missing $f"
+done
+if [ -n "$missing" ]; then
+  emit "payload 不完整，缺少：$missing"
+  [ -n "$TMPLOG" ] && echo "安装包不完整：缺少$missing" >> "$TMPLOG"
+  exit 1
+fi
+
+chmod 0755 "$APPDEST/bin/$APPNAME" "$APPDEST/bin/bun" "$APPDEST/bin/bunx" 2>/dev/null || true
+chmod 0755 "$HELPER" 2>/dev/null || true
+
+# ── 2. 面板自检：二进制能在本机跑起来（架构不对/缺库在这一步暴露）────────────
+if ! VER="$(timeout 30 "$APPDEST/bin/$APPNAME" version 2>>"$LOG")"; then
+  emit "面板二进制无法运行（架构不匹配？），安装失败"
+  [ -n "$TMPLOG" ] && echo "面板程序无法在本机运行，请确认安装包架构与设备一致（arm 包 vs x86 包）" >> "$TMPLOG"
+  exit 1
+fi
+emit "面板二进制自检通过：bunmgr $VER"
+
+# ── 3. 命令入口：让 /usr/local/bin/{bun,bunx} 指向本应用 shim ────────────────
+# 生命周期脚本以包用户身份运行，通常没有 /usr/local/bin 写权限；
+# 此时由平台的 usr-local-linker（manifest 声明在 config/resource）在收尾时建立。
+if [ -f "$HELPER" ]; then
+  bash "$HELPER" ensure >> "$LOG" 2>&1 || true
+fi
+for b in bun bunx; do
+  if [ -L "/usr/local/bin/$b" ] && \
+     [ "$(readlink -f "/usr/local/bin/$b" 2>/dev/null)" = "$(readlink -f "$APPDEST/bin/$b" 2>/dev/null)" ]; then
+    emit "命令入口就绪：/usr/local/bin/$b → $APPDEST/bin/$b"
+  else
+    emit "/usr/local/bin/$b 尚未建立（当前身份 $(id -un) 无写权限时属正常），交由平台 usr-local-linker 收尾"
+  fi
+done
+
+# ── 4. 向导值落盘 ──────────────────────────────────────────────────────────
+# 向导字段只在 *_callback 里可见，install_init / cmd/main 都读不到，
+# 所以在 callback 里落成 config.env，由 cmd/main 读回来传给面板。
+# 端口只用于本机回环（curl / 自动化），桌面访问走网关 socket，不依赖它。
+CONF="$PKGVAR/config.env"
+DEFAULT_HTTP_PORT=38101
+PORT="${wizard_port:-$DEFAULT_HTTP_PORT}"
+case "$PORT" in
+  ''|*[!0-9]*) emit "向导端口 ${PORT:-（空）} 非法，回退到 $DEFAULT_HTTP_PORT"; PORT="$DEFAULT_HTTP_PORT" ;;
+esac
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  emit "向导端口 $PORT 越界，回退到 $DEFAULT_HTTP_PORT"; PORT="$DEFAULT_HTTP_PORT"
+fi
+
+# 端口被占就顺延：它只是附加的本机通道，为它让一次安装失败不值得。
+port_free() { ! ss -ltn 2>/dev/null | grep -qE "[:.]$1[[:space:]]"; }
+if ! port_free "$PORT"; then
+  base="$PORT"
+  for i in $(seq 1 20); do
+    cand=$((base + i))
+    [ "$cand" -gt 65535 ] && break
+    if port_free "$cand"; then PORT="$cand"; emit "端口 ${base} 被占用，改用 $PORT"; break; fi
+  done
+fi
+
+TMP_CONF="$CONF.tmp.$$"
+{
+  printf 'BUNMGR_HTTP_PORT=%s\n' "$PORT"
+  printf 'BUNMGR_GATEWAY_PREFIX=/app/%s\n' "$APPNAME"
+} > "$TMP_CONF" 2>/dev/null || { emit "写 $CONF 失败"; exit 1; }
+chmod 0644 "$TMP_CONF" 2>/dev/null || true
+mv -f "$TMP_CONF" "$CONF" 2>/dev/null || { rm -f "$TMP_CONF"; emit "落 $CONF 失败"; exit 1; }
+emit "配置已写入 $CONF（本机入口端口 $PORT，桌面入口走网关 socket）"
+
+# ── 5. runtime-root 指针：shim 优先读它，避免 shim 里硬编码路径 ──────────────
+printf '%s\n' "$PKGVAR/runtime" > "$APPDEST/runtime-root" 2>/dev/null || true
+emit "运行时目录指针：$APPDEST/runtime-root → $PKGVAR/runtime"
+
+# ── 5. 运行时状态说明（不下载，只报告）──────────────────────────────────────
+if [ -x "$PKGVAR/runtime/current/bin/bun" ]; then
+  emit "已有运行时：$(readlink -f "$PKGVAR/runtime/current" 2>/dev/null | xargs -r basename)"
+else
+  emit "尚未安装 bun 运行时：应用启动后会自动下载，也可在面板「版本」页手动选择版本"
+fi
+
+emit "用法：桌面「Bun 管理器」配置镜像与版本；终端里 bun / bunx 始终指向当前选中的版本"
+exit 0

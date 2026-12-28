@@ -1,0 +1,331 @@
+# ============================================================================
+# bunmgr 发版流水线（自包含）
+#
+# 为什么不复用 FnFactory 的 _build-fpk.yml：它的 build job 在组装 payload **之前**
+# 就跑 tools/lint-package.sh，要求 package/ICON.PNG 已经存在；而本仓库的图标以
+# base64 存（二进制走不了只接受文本的同步通道），必须先在 checkout 之后还原。
+# lint 判据本身没问题，是顺序问题——所以这里自己按同样的判据排一遍：
+#
+#   meta → build(双架构原生 runner) → package(x86 统一 fnpack) → release → index
+#
+# 触发方式（三选一）：
+#   · 改仓库根的 VERSION 后推到 main       → 发该版本，tag 名 = v<版本>
+#   · 推 tag v0.1.0                        → 发 0.1.0
+#   · Actions → Release → Run workflow      → 手填 version / changelog
+#
+# 幂等：目标版本的 Release 已存在时 meta 输出 skip=true，后续 job 全跳过。
+# 于是 index job 对 main 的写（fnpack.json、回填图标）不会触发第二次发版。
+# ============================================================================
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  # 不写 paths 过滤：GitHub 的 paths 与 tags 是「与」关系，写了 paths 后推 tag
+  # 也会被路径过滤挡掉（tag push 不带文件改动语义，条件恒不满足）。
+  # 因此 main 上每次 push 都会跑一次，靠 meta 的「Release 已存在就 skip」做幂等——
+  # 索引提交与图标回填只改 fnpack.json / PNG，不碰 VERSION，必然 skip。
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '包版本号（不带 v，如 0.1.1）'
+        required: true
+        type: string
+      changelog:
+        description: '更新日志'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ── 1. 版本与日志 ───────────────────────────────────────────────────────────
+  meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.m.outputs.version }}
+      changelog: ${{ steps.m.outputs.changelog }}
+      tag: ${{ steps.m.outputs.tag }}
+      skip: ${{ steps.m.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 解析并校验
+        id: m
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_VERSION: ${{ github.event.inputs.version }}
+          IN_CHANGELOG: ${{ github.event.inputs.changelog }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -n "${IN_VERSION:-}" ]; then
+            VERSION="${IN_VERSION}"
+            TAG="v${VERSION}"
+          elif [ "${REF_TYPE}" = "tag" ]; then
+            TAG="${REF_NAME}"
+            VERSION="${REF_NAME#v}"
+          else
+            VERSION="$(tr -d '[:space:]' < VERSION)"
+            [ -n "$VERSION" ] || { echo "::error::VERSION 文件为空"; exit 1; }
+            TAG="v${VERSION}"
+          fi
+
+          # fnpack 只接受 x.y.z 或 x.y.z-r
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$' \
+            || { echo "::error::版本号格式非法：$VERSION（要求 x.y.z[-r]）"; exit 1; }
+
+          CHANGELOG="${IN_CHANGELOG:-跟随发布 ${VERSION}}"
+
+          SKIP=false
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，本次跳过构建（幂等）"
+            SKIP=true
+          fi
+
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "skip=${SKIP}"
+            echo "changelog<<__EOF__"
+            echo "${CHANGELOG}"
+            echo "__EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+  # ── 2. payload（双架构，各自原生 runner，不用 qemu）────────────────────────
+  build:
+    needs: meta
+    if: needs.meta.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+            platform: x86
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            platform: arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # 图标是二进制，仓库里只存 base64；打包前还原（幂等，已存在且一致则不动）
+      - name: 还原图标
+        run: bash tools/prepare-icons.sh
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: backend/go.mod
+
+      - name: 产出 payload（只编面板 + 铺 shim，不下 bun）
+        env:
+          ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          PAYLOAD_DIR: ${{ github.workspace }}/build_workspace/bunmgr/app
+        run: |
+          set -euo pipefail
+          mkdir -p "$PAYLOAD_DIR"
+          bash packaging/build.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: payload-bunmgr-${{ matrix.platform }}-${{ matrix.arch }}
+          path: build_workspace/bunmgr/app
+          if-no-files-found: error
+
+  # ── 3. 统一打包（fnpack 只打包、不执行包内文件，故单 x86 runner 即可）─────
+  package:
+    needs: [meta, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 还原图标（lint 与 index 都依赖它存在）
+        run: bash tools/prepare-icons.sh
+
+      # 与 FnFactory 同一份门禁脚本、同一套判据。差别只有一个：它在这里跑在
+      # 「图标已还原」之后——这正是本仓库自己写流水线的原因（不是判据不同）。
+      - name: 校验打包规范（FnFactory lint-package.sh）
+        env:
+          FACTORY_OWNERS: SwrodKing
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -m 60 -o /tmp/lint-package.sh \
+            https://raw.githubusercontent.com/bekafka/FnFactory/main/tools/lint-package.sh
+          # 脚本按 <dir>/../<appname> 反推 appname，必须把包模板摆成 apps/<app>/package
+          rm -rf /tmp/lint && mkdir -p /tmp/lint/apps/bunmgr/package
+          cp -a package/. /tmp/lint/apps/bunmgr/package/
+          bash /tmp/lint-package.sh /tmp/lint/apps/bunmgr/package
+
+      - name: 取 fnpack（带 sha256 校验）
+        env:
+          WANT: 54b97fa7b70968c4d05c79840f5daeff508957d0bb2062fdb0376d00d9615c93
+        run: |
+          set -euo pipefail
+          # 两个候选地址：FnFactory 的 tools/fnpack-linux-amd64 是一个指向
+          # fpk-builder/bin/ 的符号链接，raw 会跟到实体；第二条是实体路径，作兜底。
+          ok=0
+          for u in \
+            "https://raw.githubusercontent.com/bekafka/FnFactory/main/tools/fnpack-linux-amd64" \
+            "https://raw.githubusercontent.com/bekafka/FnFactory/main/fpk-builder/bin/fnpack-linux-amd64"; do
+            if curl -fsSL --retry 3 -m 180 -o ./fnpack "$u"; then
+              got="$(sha256sum ./fnpack | awk '{print $1}')"
+              if [ "$got" = "$WANT" ]; then ok=1; break; fi
+              echo "sha256 不符（$u）：期望 $WANT 实际 $got"
+            fi
+          done
+          [ "$ok" = 1 ] || { echo "::error::取不到可用的 fnpack"; exit 1; }
+          chmod +x ./fnpack
+          ./fnpack --help >/dev/null
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: payload-bunmgr-*
+          path: payloads
+          merge-multiple: false
+
+      - name: 打包所有架构
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANGELOG: ${{ needs.meta.outputs.changelog }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          dirs=(payloads/payload-bunmgr-*)
+          [ "${#dirs[@]}" -gt 0 ] || { echo "::error::没有下载到 payload"; exit 1; }
+          mkdir -p out
+
+          for dir in "${dirs[@]}"; do
+            rest="${dir#payloads/payload-bunmgr-}"
+            platform="${rest%%-*}"
+            echo "=== $platform（$dir）==="
+
+            rm -rf build && mkdir -p build/bunmgr
+            cp -r package/. build/bunmgr/
+            mkdir -p build/bunmgr/app
+            cp -r "$dir"/. build/bunmgr/app/
+
+            # 权限归一：git 只记 644/755，fnpack 直接 exec cmd/*，
+            # 干净检出上不归一就会装完起不来
+            chmod 0755 build/bunmgr/cmd/* 2>/dev/null || true
+            chmod 0755 build/bunmgr/app/bin/* build/bunmgr/app/bun-link.sh 2>/dev/null || true
+            chmod 0644 build/bunmgr/manifest build/bunmgr/config/* build/bunmgr/wizard/* \
+                       build/bunmgr/ICON*.PNG build/bunmgr/app/ui/config 2>/dev/null || true
+            chmod 0644 build/bunmgr/app/ui/images/* 2>/dev/null || true
+
+            APP_KEY=bunmgr VERSION="$VERSION" PLATFORM="$platform" CHANGELOG="$CHANGELOG" \
+              python3 tools/render-manifest.py build/bunmgr/manifest
+
+            ( cd build && ../fnpack build bunmgr 2>&1 | tee "/tmp/fnpack-$platform.log" )
+            grep -q 'Packing successfully' "/tmp/fnpack-$platform.log" || {
+              echo "::error::fnpack 没有报告 Packing successfully（$platform）"; exit 1; }
+
+            fpk="$(find build -maxdepth 1 -name '*.fpk' | head -1)"
+            [ -n "$fpk" ] || { echo "::error::fnpack 未产出 .fpk（$platform）"; exit 1; }
+            mv -f "$fpk" "out/bunmgr-${VERSION}-${platform}.fpk"
+          done
+
+          ( cd out && sha256sum *.fpk | tee SHA256SUMS )
+          ls -l out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fpks
+          path: out/*
+          if-no-files-found: error
+
+  # ── 4. 发布 ────────────────────────────────────────────────────────────────
+  release:
+    needs: [meta, package]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: fpks
+          path: dist
+
+      - name: 上传 Release 资产
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANGELOG: ${{ needs.meta.outputs.changelog }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          notes="$(printf '%s\n\n```\n%s\n```\n' "$CHANGELOG" "$(cat dist/SHA256SUMS)")"
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$REPO"
+          else
+            gh release create "$TAG" dist/* --repo "$REPO" \
+              --title "bunmgr $VERSION" --notes "$notes"
+          fi
+
+  # ── 5. 索引与图标回填 ──────────────────────────────────────────────────────
+  index:
+    needs: [meta, release]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+
+      - name: 取回已发布的包
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p .release
+          gh release download "$TAG" --pattern '*.fpk' --dir .release --clobber
+          ls -l .release
+
+      - name: 生成 fnpack.json（真实 sha256 与字节数）
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          CHANGELOG: ${{ needs.meta.outputs.changelog }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: python3 tools/gen-index.py
+
+      # 图标第一次从这里进仓库：应用源索引里的 icon_url / readme_url 指到
+      # assets/bunmgr/*，仓库里没有真文件时面板图标是破的。
+      # 走 CI 的 git 才能带二进制；.gitignore 里忽略了它们，故用 -f 强制加入。
+      - name: 回填图标（仅首次，之后幂等）
+        run: |
+          set -euo pipefail
+          bash tools/prepare-icons.sh
+          git add -f assets/bunmgr/ICON.PNG assets/bunmgr/ICON_256.PNG \
+                       package/ICON.PNG package/ICON_256.PNG \
+                       package/app/ui/images/icon_64.png package/app/ui/images/icon_256.png
+
+      - name: 提交索引与图标
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name  'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          if git diff --cached --quiet && git diff --quiet -- fnpack.json; then
+            echo "索引与图标均无变化，跳过提交"
+            exit 0
+          fi
+          git add fnpack.json
+          git commit -m "index: bunmgr ${VERSION}" -m "由 release 流水线生成；含首次图标回填"
+          git push

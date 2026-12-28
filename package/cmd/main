@@ -1,0 +1,196 @@
+#!/bin/bash
+# ==============================================================================
+# bunmgr · 生命周期入口（start / stop / status）
+#
+# 常驻面板应用：start 起 Go 面板进程，监听 ${TRIM_APPDEST}/app.sock 交给飞牛网关反代；
+# 运行时尚未安装（首次安装的空壳状态）时后台补一次下载。
+#
+# 两条边界是刻意的：
+#   1. 命令入口与进程解耦——bun 能不能用只看 shim 与 runtime/current，
+#      面板挂了不影响终端里敲 bun。
+#   2. 运行时与 payload 解耦——runtime 在 TRIM_PKGVAR 下，fpk 升级替换 payload
+#      不会动它；面板换版本也不需要重装 fpk。
+# ==============================================================================
+set -u
+
+APPNAME="bunmgr"
+APPDEST="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+PKGVAR="${TRIM_PKGVAR:-/var/apps/$APPNAME/var}"
+SOCK="$APPDEST/app.sock"
+BIN="$APPDEST/bin/$APPNAME"
+LOG_FILE="$PKGVAR/info.log"
+PID_FILE="$PKGVAR/app.pid"
+RUNTIME="$PKGVAR/runtime"
+CONF="$PKGVAR/config.env"
+DEFAULT_HTTP_PORT=38101
+
+mkdir -p "$PKGVAR" 2>/dev/null || true
+
+log_msg() {
+  printf '%s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >> "$LOG_FILE" 2>/dev/null || true
+}
+
+# ── 进程身份判据 ────────────────────────────────────────────────────────────
+# 为什么不用 kill -0：pid 会被内核复用，「那个号有进程」不等于「那个进程是我们的」，
+# 于是 status 会假 running、start 会假成功（真进程没起来，socket 也不在）。
+# 为什么不用 cmdline 匹配：cmdline 是调用方可控的（`bash -c 'exec -a ...'` 就能伪造），
+# /proc/<pid>/exe 由内核填的是真实可执行文件，用户态伪造不了。
+proc_exe() {
+  local pid="$1"
+  [ -n "$pid" ] || return 1
+  readlink "/proc/$pid/exe" 2>/dev/null
+}
+
+check_process() {
+  local pid="$1" exe
+  exe="$(proc_exe "$pid")" || return 1
+  case "$exe" in
+    "$BIN"|"$BIN (deleted)") return 0 ;;
+  esac
+  return 1
+}
+
+# 孤儿清扫：pid 文件丢了（上次被 SIGKILL、换了运行身份手工起过、或者升级时旧进程没退），
+# 进程可能还活着并占着 socket，新实例就起不来。判据同样是 /proc/<pid>/exe——
+# 按名字 grep 会误伤（"bunmgr" 这个词在用户的命令行里随时可能出现）。
+find_orphans() {
+  local d pid exe
+  for d in /proc/[0-9]*; do
+    pid="${d#/proc/}"
+    [ "$pid" = "$$" ] && continue
+    exe="$(proc_exe "$pid")" || continue
+    [ "$exe" = "$BIN" ] && echo "$pid"
+  done
+}
+
+status_process() {
+  local pid
+  if [ -s "$PID_FILE" ]; then
+    pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
+    check_process "$pid" && return 0
+    rm -f "$PID_FILE" 2>/dev/null || true
+  fi
+  pid="$(find_orphans | head -n 1)"
+  if [ -n "$pid" ]; then
+    printf '%s' "$pid" > "$PID_FILE" 2>/dev/null || true
+    return 0
+  fi
+  return 1
+}
+
+# 运行时是否就绪：current 软链存在且目标可执行
+runtime_ready() {
+  local b="$RUNTIME/current/bin/bun"
+  [ -x "$b" ] && "$b" --version >/dev/null 2>&1
+}
+
+# 本机 API 端口：install_callback 把向导值落到 config.env，这里读回来。
+# 读不到 / 值非法就回默认值——配置坏了不该让面板起不来。
+http_port() {
+  local v
+  v=$( [ -r "$CONF" ] && sed -n 's/^BUNMGR_HTTP_PORT=//p' "$CONF" 2>/dev/null | head -n 1 | tr -d '[:space:]' )
+  case "${v:-}" in
+    ''|*[!0-9]*) printf '%s' "$DEFAULT_HTTP_PORT"; return 0 ;;
+  esac
+  if [ "$v" -ge 1 ] && [ "$v" -le 65535 ]; then
+    printf '%s' "$v"
+  else
+    printf '%s' "$DEFAULT_HTTP_PORT"
+  fi
+}
+
+start_process() {
+  local pid stale
+  if status_process; then
+    log_msg "已处于运行状态，跳过启动"
+    return 0
+  fi
+  if [ ! -x "$BIN" ]; then
+    log_msg "缺少可执行文件 $BIN（payload 不完整？）"
+    echo "缺少 $BIN，无法启动面板" >&2
+    return 1
+  fi
+
+  # 起之前清一次孤儿：否则 socket 被别的实例占着，新进程绑不上又秒退
+  for stale in $(find_orphans); do
+    log_msg "清理孤儿进程 pid=$stale（残留实例占着 socket）"
+    kill -TERM "$stale" 2>/dev/null || true
+    sleep 0.3
+    kill -KILL "$stale" 2>/dev/null || true
+  done
+  [ -S "$SOCK" ] && rm -f "$SOCK" 2>/dev/null || true
+
+  export BUNMGR_SOCK="$SOCK"
+  export BUNMGR_BASEURL="/app/$APPNAME"
+  export BUNMGR_VAR="$PKGVAR"
+  export BUNMGR_APPDEST="$APPDEST"
+  export BUNMGR_PROXY="${BUNMGR_PROXY:-}"
+  # 可选的本机 TCP 入口（只绑回环）：给 curl / 自动化脚本用，
+  # 桌面访问仍走网关 socket，两者互不依赖。
+  export BUNMGR_HTTP_ADDR="127.0.0.1:$(http_port)"
+
+  log_msg "Starting $BIN（本机入口 $BUNMGR_HTTP_ADDR）"
+  "$BIN" >> "$LOG_FILE" 2>&1 &
+  pid=$!
+  printf '%s' "$pid" > "$PID_FILE"
+
+  # 等 socket 就位再返回：网关在应用「启动完成」后才会去连它，
+  # 起得太快返回会让桌面点开瞬间 502。
+  local i=0
+  while [ $i -lt 50 ]; do
+    [ -S "$SOCK" ] && { log_msg "面板就绪：$SOCK (pid=$pid)"; break; }
+    sleep 0.2
+    i=$((i + 1))
+  done
+  if [ ! -S "$SOCK" ]; then
+    log_msg "面板 10 秒内未就绪（pid=$pid），详见 $LOG_FILE"
+  fi
+
+  # 空壳首启：运行时缺失时后台补一次下载。
+  # 必须后台跑——install_callback 里同步跑 150 MB 下载会让「安装」看起来卡死，
+  # 而这里 start 已经返回，平台不会等我们。
+  if ! runtime_ready; then
+    log_msg "运行时尚未安装，后台启动自动下载（进度见面板「版本」页）"
+    setsid nohup "$BIN" ensure-runtime >> "$LOG_FILE" 2>&1 &
+  fi
+  return 0
+}
+
+stop_process() {
+  local pid p
+  if [ -s "$PID_FILE" ]; then
+    pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
+    if check_process "$pid"; then
+      log_msg "Stopping pid=$pid"
+      kill -TERM "$pid" 2>/dev/null || true
+      local i=0
+      while check_process "$pid" && [ $i -lt 10 ]; do
+        sleep 1
+        i=$((i + 1))
+      done
+      check_process "$pid" && kill -KILL "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE" 2>/dev/null || true
+  fi
+  # 仍有残留（pid 文件丢了 / 多实例）：按 /proc/<pid>/exe 兜底清一遍
+  for p in $(find_orphans); do
+    log_msg "清理残留进程 pid=$p"
+    kill -TERM "$p" 2>/dev/null || true
+    sleep 0.3
+    kill -KILL "$p" 2>/dev/null || true
+  done
+  # 进程正常退出会自己删 socket；被 KILL 掉的情况在这里兜底
+  [ -S "$SOCK" ] && rm -f "$SOCK" 2>/dev/null || true
+  log_msg "已停止（/usr/local/bin/bun 仍可用，命令入口不随面板停）"
+  return 0
+}
+
+case "${1:-}" in
+  start)   start_process; exit $? ;;
+  stop)    stop_process;  exit $? ;;
+  status)  status_process; exit $? ;;
+  *)
+    echo "usage: $0 {start|stop|status}" >&2
+    exit 1
+    ;;
+esac

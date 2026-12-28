@@ -1,0 +1,33 @@
+#!/bin/bash
+# bunmgr · bunx 命令入口 shim —— 与 bin/bun 完全同源，靠 argv[0] 让 bun 走 `bun x`。
+# 内容必须与 bin/bun 一致（改一处就两处一起改）；分开两个文件是因为
+# 平台 usr-local-linker 按文件名逐个建链接，软链在 fpk 里不保证被保留。
+set -u
+
+me=$(basename -- "$0")
+self=$(readlink -f -- "$0" 2>/dev/null || printf '%s' "$0")
+ptr="$(dirname -- "$self")/../runtime-root"
+
+root=""
+if [ -r "$ptr" ]; then
+  root=$(head -n 1 "$ptr" 2>/dev/null | tr -d '\r\n')
+fi
+if [ -z "$root" ] && [ -d /var/apps/bunmgr/var/runtime ]; then
+  root=/var/apps/bunmgr/var/runtime
+fi
+
+bin="${root:-/dev/null}/current/bin/bun"
+
+if [ ! -x "$bin" ]; then
+  cat >&2 <<EOF
+bun 运行时还没有安装（或 current 链接指向的版本已缺失）。
+
+修复方式：打开飞牛桌面 →「Bun 管理器」→ 版本页 → 点「安装 / 更新」。
+也可在本机执行：sudo /var/apps/bunmgr/target/bin/bunmgr ensure-runtime
+
+查找路径：${bin}
+EOF
+  exit 127
+fi
+
+exec -a "$me" "$bin" "$@"

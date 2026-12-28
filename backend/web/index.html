@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bun 管理器</title>
+<style>
+:root{
+  --bg:#14161a; --card:#1c1f25; --card2:#232730; --line:#2e333d;
+  --fg:#e6e8ec; --dim:#98a0ad; --acc:#5b9cf8; --ok:#3fbf7f; --warn:#e0a83c; --err:#e8695d;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.55 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:16px;font-weight:600}
+.badge{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--card2);color:var(--dim)}
+.badge.ok{color:var(--ok)} .badge.err{color:var(--err)} .badge.warn{color:var(--warn)}
+nav{display:flex;gap:4px;padding:10px 18px 0}
+nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);
+  padding:8px 14px;font-size:14px;cursor:pointer;border-radius:6px 6px 0 0}
+nav button.on{color:var(--fg);border-bottom-color:var(--acc);background:var(--card)}
+main{padding:16px 18px 40px}
+section{display:none} section.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+.card h2{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--dim);letter-spacing:.04em}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px 18px}
+.kv{display:flex;flex-direction:column;gap:2px;min-width:0}
+.kv .k{font-size:12px;color:var(--dim)}
+.kv .v{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;word-break:break-all}
+button.btn{background:var(--card2);color:var(--fg);border:1px solid var(--line);border-radius:8px;
+  padding:7px 14px;cursor:pointer;font-size:13px}
+button.btn:hover{border-color:#3d4552}
+button.btn.primary{background:var(--acc);border-color:var(--acc);color:#0d1117;font-weight:600}
+button.btn.danger{color:var(--err)}
+button.btn:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;font-size:12px}
+td.mono,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+input[type=text],input[type=number],select{background:#0f1115;color:var(--fg);border:1px solid var(--line);
+  border-radius:8px;padding:7px 10px;font-size:13px;width:100%}
+input[type=text].mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+label.chk{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.bar{height:6px;background:var(--card2);border-radius:3px;overflow:hidden;margin:8px 0}
+.bar>i{display:block;height:100%;background:var(--acc);width:0;transition:width .2s}
+pre.log{background:#0f1115;border:1px solid var(--line);border-radius:8px;padding:10px;
+  max-height:340px;overflow:auto;font-size:12px;line-height:1.5;margin:0;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
+.hint{font-size:12px;color:var(--dim)}
+.err{color:var(--err)} .ok{color:var(--ok)} .warn{color:var(--warn)}
+.spacer{flex:1}
+details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.toast{position:fixed;right:18px;bottom:18px;max-width:420px;background:var(--card2);border:1px solid var(--line);
+  border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.45);display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Bun 管理器</h1>
+  <span class="badge" id="bPanel">面板 ?</span>
+  <span class="badge" id="bBun">bun ?</span>
+  <span class="badge" id="bLink">入口 ?</span>
+  <span class="spacer"></span>
+  <button class="btn" id="btnRefresh">刷新</button>
+</header>
+
+<nav>
+  <button data-tab="ov" class="on">概览</button>
+  <button data-tab="ver">版本</button>
+  <button data-tab="mir">镜像</button>
+  <button data-tab="log">日志</button>
+</nav>
+
+<main>
+  <!-- 概览 -->
+  <section id="tab-ov" class="on">
+    <div class="card">
+      <h2>当前运行时</h2>
+      <div class="grid" id="ovGrid"></div>
+    </div>
+    <div class="card">
+      <h2>自检</h2>
+      <div class="row" style="margin-bottom:10px">
+        <button class="btn" id="btnSelf">运行自检</button>
+        <button class="btn" id="btnRepair">重建命令入口</button>
+        <span class="hint">入口被别的安装占用时，卸载那个应用即可恢复；面板无 /usr/local/bin 写权限时会给出提示。</span>
+      </div>
+      <div id="selfBox"></div>
+    </div>
+  </section>
+
+  <!-- 版本 -->
+  <section id="tab-ver">
+    <div class="card">
+      <h2>安装 / 切换</h2>
+      <div class="row">
+        <div style="flex:1;min-width:220px">
+          <select id="selVersion"></select>
+        </div>
+        <button class="btn primary" id="btnInstall">下载并切换</button>
+        <button class="btn" id="btnCheck">检查新版本</button>
+        <button class="btn" id="btnRollback">回滚上一版</button>
+      </div>
+      <div class="bar" id="progBar"><i></i></div>
+      <div class="hint" id="progText">空闲</div>
+      <pre class="log" id="jobLog" style="margin-top:10px;display:none"></pre>
+    </div>
+    <div class="card">
+      <h2>远端可选版本</h2>
+      <div class="hint" id="remoteHint">打开本页时自动拉取；版本列表来自 npmmirror registry（含历史全量）。</div>
+      <div style="max-height:300px;overflow:auto;margin-top:8px">
+        <table id="remoteTbl"><thead><tr><th>版本</th><th>类型</th><th></th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>本地已装</h2>
+      <table id="localTbl"><thead><tr><th>版本</th><th>文件</th><th>状态</th><th></th></tr></thead><tbody></tbody></table>
+    </div>
+  </section>
+
+  <!-- 镜像 -->
+  <section id="tab-mir">
+    <div class="card">
+      <h2>下载通道（按优先级从上到下尝试）</h2>
+      <div class="hint" style="margin-bottom:8px">
+        校验规则：多个校验源必须给出同一个 sha256 才允许切换；任一源不一致立即拒绝安装。
+      </div>
+      <table id="mirTbl"><thead>
+        <tr><th style="width:44px">启用</th><th>名称 / 模板</th><th style="width:72px">类型</th><th style="width:150px">操作</th></tr>
+      </thead><tbody></tbody></table>
+    </div>
+    <div class="card">
+      <h2>添加自定义镜像</h2>
+      <div class="form-grid">
+        <div><div class="hint">名称</div><input type="text" id="mName" placeholder="我的内网镜像"></div>
+        <div><div class="hint">下载地址模板（必含 {version}）</div>
+          <input type="text" class="mono" id="mAsset"
+            placeholder="https://example.com/bun/bun-v{version}/bun-linux-{arch}.zip"></div>
+        <div><div class="hint">校验清单（可选，SHASUMS256.txt）</div>
+          <input type="text" class="mono" id="mSum"
+            placeholder="https://example.com/bun/bun-v{version}/SHASUMS256.txt"></div>
+        <div><div class="hint">类型</div>
+          <select id="mKind"><option value="zip">zip（官方 release）</option><option value="tgz">tgz（npm 包）</option></select>
+        </div>
+      </div>
+      <details>
+        <summary>可用占位符</summary>
+        <div class="hint mono" style="margin-top:6px">
+          {version} → 1.5.0 ／ {tag} → bun-v1.5.0 ／ {asset} → bun-linux-x64.zip（或 bun-linux-x64-1.5.0.tgz）<br>
+          {arch} → x64 | aarch64 ／ {platform} → linux-x64 | linux-aarch64 ／ {pkg} → @oven/bun-linux-x64
+        </div>
+      </details>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="btnProbeNew">先测连通性</button>
+        <button class="btn primary" id="btnAddMirror">添加</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>保留策略</h2>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="cfgPre"> 显示预发布版（canary）</label>
+        <label class="chk"><input type="checkbox" id="cfgAuto"> 打开面板时自动检查更新</label>
+        <span style="width:12px"></span>
+        <span class="hint">本地保留版本数</span>
+        <input type="number" id="cfgRetain" min="2" max="10" style="width:80px">
+        <span style="width:12px"></span>
+        <span class="hint">HTTP 代理</span>
+        <input type="text" class="mono" id="cfgProxy" placeholder="http://127.0.0.1:7890" style="width:220px">
+        <button class="btn" id="btnSaveCfg">保存</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section id="tab-log">
+    <div class="card">
+      <h2>更新日志</h2>
+      <div class="row" style="margin-bottom:8px">
+        <button class="btn" id="btnReloadLog">刷新</button>
+        <span class="hint" id="logPath"></span>
+      </div>
+      <pre class="log" id="logBox"></pre>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(s, r){ return (r||document).querySelector(s); };
+  var $$ = function(s, r){ return Array.prototype.slice.call((r||document).querySelectorAll(s)); };
+  var state = { st:null, cfg:null, jobs:null, timer:null };
+
+  function toast(msg, isErr){
+    var t = $("#toast");
+    t.textContent = msg;
+    t.style.display = "block";
+    t.style.borderColor = isErr ? "#e8695d" : "#2e333d";
+    clearTimeout(t._t);
+    t._t = setTimeout(function(){ t.style.display = "none"; }, 4200);
+  }
+
+  function api(path, opts){
+    opts = opts || {};
+    var init = { method: opts.method || "GET", headers: {} };
+    if (opts.body !== undefined){
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.body);
+    }
+    return fetch(path, init).then(function(r){
+      return r.text().then(function(txt){
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch(e) { data = { ok:false, error: txt.slice(0,300) }; }
+        if (!r.ok || (data && data.ok === false)){
+          throw new Error((data && data.error) || ("HTTP " + r.status));
+        }
+        return data || {};
+      });
+    });
+  }
+
+  function fmtSize(n){
+    if (!n) return "—";
+    var u = ["B","KB","MB","GB"], i = 0, v = n;
+    while (v >= 1024 && i < u.length-1){ v /= 1024; i++; }
+    return v.toFixed(i === 0 ? 0 : 1) + " " + u[i];
+  }
+  function esc(s){
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+    });
+  }
+  function kv(k, v, cls){
+    return '<div class="kv"><span class="k">' + esc(k) + '</span><span class="v ' + (cls||"") + '">' + (v == null || v === "" ? "—" : esc(v)) + '</span></div>';
+  }
+
+  /* ---------------- 概览 ---------------- */
+  function renderState(){
+    var s = state.st; if (!s) return;
+    $("#bPanel").textContent = "面板 " + s.panelVersion;
+    $("#bBun").textContent = "bun " + (s.bunVersion || "未安装");
+    $("#bBun").className = "badge " + (s.bunVersion ? "ok" : "err");
+    var linkOK = s.links && s.links.length && s.links.every(function(l){ return l.ok; });
+    $("#bLink").textContent = "入口 " + (linkOK ? "正常" : "异常");
+    $("#bLink").className = "badge " + (linkOK ? "ok" : "warn");
+
+    var arch = s.arch || {}, paths = s.paths || {};
+    $("#ovGrid").innerHTML =
+      kv("当前版本", s.bunVersion || "未安装", s.bunVersion ? "" : "err") +
+      kv("node 兼容层", s.nodeCompat) +
+      kv("来源镜像", s.source) +
+      kv("切换时间", s.switchedAt) +
+      kv("上一版本", s.previous) +
+      kv("远端最新", s.latestSeen) +
+      kv("二进制大小", s.size ? fmtSize(s.size) : "") +
+      kv("sha256", s.sha256) +
+      kv("二进制路径", s.binPath) +
+      kv("当前链接", s.currentLink) +
+      kv("架构", arch.platform + " (" + arch.arch + ")" || "",
+         "" ) +
+      kv("ELF e_machine", arch.elf) +
+      "";
+    // links 单独渲染，失败时给原因
+    (s.links || []).forEach(function(l){
+      $("#ovGrid").innerHTML += kv(l.path, l.target || l.note, l.ok ? "ok" : "err");
+    });
+    $("#logPath").textContent = paths.log || "";
+    if (state.cfg) renderCfg();
+  }
+
+  /* ---------------- 版本 ---------------- */
+  function renderVersions(local, remote){
+    var sel = $("#selVersion");
+    var cur = state.st ? state.st.bunVersion : "";
+    var html = "";
+    if (cur) html += '<option value="">（保持当前 ' + esc(cur) + '）</option>';
+    if (remote && remote.length){
+      remote.forEach(function(v){
+        html += '<option value="' + esc(v.version) + '">' + esc(v.version) +
+                (v.prerelease ? "（预发布）" : "") + '</option>';
+      });
+    } else {
+      html += '<option value="latest">latest（自动取最新稳定版）</option>';
+    }
+    sel.innerHTML = html;
+    if (cur) sel.value = "";
+
+    var tb = $("#localTbl tbody");
+    tb.innerHTML = (local || []).map(function(v){
+      var isCur = v === cur;
+      return '<tr><td class="mono">' + esc(v) + (isCur ? ' <span class="ok">●</span>' : '') + '</td>' +
+             '<td class="mono">versions/' + esc(v) + '/bin/bun</td>' +
+             '<td>' + (isCur ? '<span class="ok">使用中</span>' : '<span class="hint">已安装</span>') + '</td>' +
+             '<td><div class="row">' +
+               (isCur ? '' : '<button class="btn" data-switch="' + esc(v) + '">切换</button>') +
+               (isCur ? '' : '<button class="btn danger" data-remove="' + esc(v) + '">删除</button>') +
+             '</div></td></tr>';
+    }).join("") || '<tr><td colspan="4" class="hint">还没有安装任何版本</td></tr>';
+  }
+
+  function renderRemote(remote){
+    var tb = $("#remoteTbl tbody");
+    tb.innerHTML = (remote || []).slice(0, 60).map(function(v){
+      var cur = state.st && state.st.bunVersion === v.version;
+      return '<tr><td class="mono">' + esc(v.version) + '</td>' +
+             '<td>' + (v.prerelease ? '<span class="warn">预发布</span>' : '<span class="ok">稳定</span>') + '</td>' +
+             '<td>' + (cur ? '<span class="hint">当前</span>' :
+               '<button class="btn" data-install="' + esc(v.version) + '">安装</button>') + '</td></tr>';
+    }).join("") || '<tr><td colspan="3" class="hint">没有可显示的版本</td></tr>';
+  }
+
+  /* ---------------- 镜像 ---------------- */
+  function renderCfg(){
+    var c = state.cfg; if (!c) return;
+    var tb = $("#mirTbl tbody");
+    tb.innerHTML = (c.mirrors || []).map(function(m, i){
+      return '<tr data-id="' + esc(m.id) + '">' +
+        '<td><label class="chk"><input type="checkbox" data-toggle="' + i + '"' + (m.enabled ? " checked" : "") + '></label></td>' +
+        '<td><div><b>' + esc(m.name) + '</b> ' + (m.builtin ? '<span class="badge">内置</span>' : '<span class="badge">自定义</span>') +
+          '<span class="hint" id="probe-' + esc(m.id) + '"></span></div>' +
+          '<div class="mono hint" style="word-break:break-all">' + esc(m.asset) + '</div>' +
+          (m.sum ? '<div class="mono hint" style="word-break:break-all">↳ ' + esc(m.sum) + '</div>' : '') +
+          (m.note ? '<div class="hint">' + esc(m.note) + '</div>' : '') +
+        '</td>' +
+        '<td class="mono">' + esc(m.kind) + '</td>' +
+        '<td><div class="row">' +
+          '<button class="btn" data-up="' + i + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button class="btn" data-down="' + i + '"' + (i === c.mirrors.length-1 ? ' disabled' : '') + '>↓</button>' +
+          '<button class="btn" data-probe="' + esc(m.id) + '">测试</button>' +
+          (m.builtin ? '' : '<button class="btn danger" data-del="' + i + '">删除</button>') +
+        '</div></td></tr>';
+    }).join("");
+    $("#cfgPre").checked = !!c.prerelease;
+    $("#cfgAuto").checked = !!c.autoCheck;
+    $("#cfgRetain").value = c.retain || 2;
+    $("#cfgProxy").value = c.proxy || "";
+  }
+
+  function saveCfg(){
+    var c = state.cfg;
+    c.prerelease = $("#cfgPre").checked;
+    c.autoCheck = $("#cfgAuto").checked;
+    c.retain = parseInt($("#cfgRetain").value, 10) || 2;
+    c.proxy = $("#cfgProxy").value.trim();
+    return api("api/config", { method:"POST", body: c }).then(function(r){
+      state.cfg = r; renderCfg(); toast("已保存");
+    });
+  }
+
+  /* ---------------- 任务 ---------------- */
+  function watchJob(id){
+    $("#jobLog").style.display = "block";
+    $("#progBar").style.display = "block";
+    var tick = function(){
+      api("api/job?id=" + encodeURIComponent(id)).then(function(j){
+        var p = j.progress;
+        $("#progBar").firstElementChild.style.width = (p < 0 ? 15 : p) + "%";
+        $("#progText").textContent = (j.stage || "") +
+          (j.total ? "  " + fmtSize(j.done) + " / " + fmtSize(j.total) : "") +
+          (j.status === "running" ? "" : "  [" + j.status + "]");
+        $("#jobLog").textContent = (j.lines || []).join("\n");
+        $("#jobLog").scrollTop = $("#jobLog").scrollHeight;
+        if (j.status === "running"){
+          state.timer = setTimeout(tick, 600);
+        } else {
+          state.timer = null;
+          if (j.status === "error") toast("失败：" + (j.error || "未知错误"), true);
+          else toast("完成");
+          refreshAll();
+        }
+      }).catch(function(e){
+        state.timer = null;
+        toast("查询任务失败：" + e.message, true);
+      });
+    };
+    if (state.timer) clearTimeout(state.timer);
+    tick();
+  }
+
+  function startPost(path, body){
+    return api(path, { method:"POST", body: body || {} }).then(function(r){
+      if (r.job) watchJob(r.job);
+      return r;
+    }).catch(function(e){ toast(e.message, true); throw e; });
+  }
+
+  /* ---------------- 刷新 ---------------- */
+  function refreshAll(){
+    return api("api/state").then(function(s){
+      state.st = s; state.cfg = s.config; renderState(); renderCfg();
+      return api("api/versions");
+    }).then(function(v){
+      renderVersions(v.local, null);
+      var q = "api/versions?remote=1";
+      return api(q).then(function(r){
+        if (r.remoteError){
+          $("#remoteHint").textContent = "取远端版本失败：" + r.remoteError;
+        } else {
+          $("#remoteHint").textContent = "共 " + (r.remote || []).length + " 个可选版本（来自 registry）。";
+          renderRemote(r.remote);
+          renderVersions(r.local, r.remote);
+        }
+      }).catch(function(){});
+    }).catch(function(e){ toast("刷新失败：" + e.message, true); });
+  }
+
+  /* ---------------- 事件 ---------------- */
+  $$("nav button").forEach(function(b){
+    b.addEventListener("click", function(){
+      $$("nav button").forEach(function(x){ x.classList.remove("on"); });
+      $$("main section").forEach(function(x){ x.classList.remove("on"); });
+      b.classList.add("on");
+      $("#tab-" + b.dataset.tab).classList.add("on");
+      if (b.dataset.tab === "log") loadLog();
+    });
+  });
+
+  $("#btnRefresh").addEventListener("click", function(){ refreshAll(); });
+
+  $("#btnInstall").addEventListener("click", function(){
+    var v = $("#selVersion").value || "latest";
+    if (!confirm("下载并切换 bun " + v + "？\n会经过下载 → 多源 sha256 校验 → 原子切换。")) return;
+    startPost("api/install", { version: v });
+  });
+  $("#btnCheck").addEventListener("click", function(){ startPost("api/check", {}); });
+  $("#btnRollback").addEventListener("click", function(){
+    if (!confirm("回滚到上一版本？")) return;
+    api("api/rollback", { method:"POST", body:{} }).then(function(r){
+      toast("已回滚到 " + r.current); refreshAll();
+    }).catch(function(e){ toast(e.message, true); });
+  });
+
+  document.addEventListener("click", function(ev){
+    var t = ev.target;
+    if (!(t instanceof HTMLElement)) return;
+    if (t.dataset.switch){
+      api("api/switch", { method:"POST", body:{ version: t.dataset.switch } }).then(function(r){
+        toast("已切换到 " + r.current); refreshAll();
+      }).catch(function(e){ toast(e.message, true); });
+    } else if (t.dataset.remove){
+      if (!confirm("删除本地版本 " + t.dataset.remove + "？")) return;
+      api("api/remove", { method:"POST", body:{ version: t.dataset.remove } }).then(function(){
+        toast("已删除"); refreshAll();
+      }).catch(function(e){ toast(e.message, true); });
+    } else if (t.dataset.install){
+      $("#selVersion").value = t.dataset.install;
+      startPost("api/install", { version: t.dataset.install });
+    } else if (t.dataset.probe){
+      var id = t.dataset.probe;
+      var box = document.getElementById("probe-" + id);
+      if (box) box.textContent = " 测试中…";
+      api("api/mirror/probe", { method:"POST", body:{ id: id } }).then(function(r){
+        var m = (r.mirrors || [])[0] || {};
+        var txt = " → HTTP " + m.status + (m.ok ? " 可达" : " 不可达") +
+                  (m.size ? " · " + fmtSize(m.size) : "") +
+                  (m.sum ? " · 校验清单 " + (m.sum.ok ? "OK" : "不可用") : "");
+        if (box){
+          box.textContent = txt;
+          box.className = "hint " + (m.ok ? "ok" : "err");
+        }
+      }).catch(function(e){
+        if (box){ box.textContent = " → " + e.message; box.className = "hint err"; }
+      });
+    } else if (t.dataset.up !== undefined && t.dataset.up !== ""){
+      swapMirror(parseInt(t.dataset.up, 10), -1);
+    } else if (t.dataset.down !== undefined && t.dataset.down !== ""){
+      swapMirror(parseInt(t.dataset.down, 10), 1);
+    } else if (t.dataset.del){
+      var i = parseInt(t.dataset.del, 10);
+      var m = state.cfg.mirrors[i];
+      if (!confirm("删除镜像「" + m.name + "」？")) return;
+      state.cfg.mirrors.splice(i, 1);
+      saveCfg();
+    }
+  });
+
+  document.addEventListener("change", function(ev){
+    var t = ev.target;
+    if (t.dataset && t.dataset.toggle !== undefined && t.dataset.toggle !== ""){
+      var i = parseInt(t.dataset.toggle, 10);
+      state.cfg.mirrors[i].enabled = t.checked;
+      saveCfg();
+    }
+  });
+
+  function swapMirror(i, dir){
+    var ms = state.cfg.mirrors;
+    var j = i + dir;
+    if (j < 0 || j >= ms.length) return;
+    var tmp = ms[i]; ms[i] = ms[j]; ms[j] = tmp;
+    saveCfg();
+  }
+
+  $("#btnSaveCfg").addEventListener("click", function(){ saveCfg(); });
+
+  function collectNew(){
+    return {
+      name: $("#mName").value.trim(),
+      asset: $("#mAsset").value.trim(),
+      sum: $("#mSum").value.trim(),
+      kind: $("#mKind").value
+    };
+  }
+  $("#btnProbeNew").addEventListener("click", function(){
+    var m = collectNew();
+    if (!m.asset){ toast("先填下载地址模板", true); return; }
+    api("api/mirror/probe", { method:"POST", body: m }).then(function(r){
+      var x = (r.mirrors || [])[0] || {};
+      toast("HTTP " + x.status + " · " + (x.ok ? "可达" : "不可达") + (x.error ? "（" + x.error + "）" : ""),
+            !x.ok);
+    }).catch(function(e){ toast(e.message, true); });
+  });
+  $("#btnAddMirror").addEventListener("click", function(){
+    var m = collectNew();
+    if (!m.name || !m.asset){ toast("名称与地址模板必填", true); return; }
+    if (m.asset.indexOf("{version}") < 0){ toast("地址模板必须含 {version} 占位符", true); return; }
+    state.cfg.mirrors.push({
+      id: "", name: m.name, asset: m.asset, sum: m.sum, kind: m.kind,
+      enabled: true, priority: state.cfg.mirrors.length + 1, builtin: false, note: ""
+    });
+    saveCfg().then(function(){
+      $("#mName").value = ""; $("#mAsset").value = ""; $("#mSum").value = "";
+    });
+  });
+
+  $("#btnSelf").addEventListener("click", function(){
+    api("api/selfcheck").then(function(r){
+      var rows = (r.checks || []).map(function(c){
+        return '<tr><td>' + (c.ok ? '<span class="ok">✓</span>' : '<span class="err">✗</span>') + '</td>' +
+               '<td>' + esc(c.name) + '</td><td class="mono">' + esc(c.info) + '</td></tr>';
+      }).join("");
+      $("#selfBox").innerHTML = '<table><tbody>' + rows + '</tbody></table>';
+    }).catch(function(e){ toast(e.message, true); });
+  });
+
+  $("#btnRepair").addEventListener("click", function(){
+    api("api/link/repair", { method:"POST", body:{} }).then(function(r){
+      toast((r.actions || []).join("；"));
+      refreshAll();
+    }).catch(function(e){ toast(e.message, true); });
+  });
+
+  function loadLog(){
+    api("api/logs?lines=300").then(function(r){
+      var el = $("#logBox");
+      el.textContent = (r.lines || []).join("\n") || "（空）";
+      el.scrollTop = el.scrollHeight;
+    }).catch(function(e){ toast(e.message, true); });
+  }
+  $("#btnReloadLog").addEventListener("click", loadLog);
+
+  refreshAll();
+  setInterval(function(){
+    if (!state.timer) api("api/state").then(function(s){
+      state.st = s; state.cfg = s.config; renderState();
+    }).catch(function(){});
+  }, 15000);
+})();
+</script>
+</body>
+</html>

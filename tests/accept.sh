@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# bunmgr 一站式验收
+#
+#   bash tests/accept.sh                # 全量：出包 → 验包 → 起面板 → 跑运行时判据
+#   bash tests/accept.sh --no-build     # 跳过出包，直接用 dist-fpk/ 里现成的包
+#   bash tests/accept.sh --no-download  # 跳过需要联网下载 80 MB 的用例
+#
+# 设计判据：每一步都要么给出可读的通过/失败，要么明确说明跳过原因。
+# 不做「跑完了看起来没报错」式汇报——所有判据都是真执行 + 看输出。
+#
+# 全程只碰两个地方：
+#   · 仓库内的 dist-fpk/ 与 .build/（构建产物）
+#   · 一个临时目录（面板实例的数据根，结束时整目录删除）
+# 不安装进系统，不动 /usr/local/bin，不动已装的 bunjs。
+# ==============================================================================
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+BUILD=1
+DOWNLOAD=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-build) BUILD=0 ;;
+    --no-download) DOWNLOAD=0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    *) echo "未知参数：$arg" >&2; exit 2 ;;
+  esac
+done
+
+PASS=0
+FAIL=0
+SKIP=0
+FAILED_NAMES=()
+
+say()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+ok()   { PASS=$((PASS+1)); printf '  \033[32m[OK]\033[0m   %s：%s\n' "$1" "$2"; }
+bad()  { FAIL=$((FAIL+1)); FAILED_NAMES+=("$1"); printf '  \033[31m[FAIL]\033[0m %s：%s\n' "$1" "$2"; }
+skip() { SKIP=$((SKIP+1)); printf '  \033[33m[SKIP]\033[0m %s：%s\n' "$1" "$2"; }
+
+TMP=""
+PANEL_PID=""
+cleanup() {
+  if [ -n "$PANEL_PID" ] && kill -0 "$PANEL_PID" 2>/dev/null; then
+    kill -TERM "$PANEL_PID" 2>/dev/null || true
+    for _ in $(seq 1 20); do kill -0 "$PANEL_PID" 2>/dev/null || break; sleep 0.2; done
+    kill -KILL "$PANEL_PID" 2>/dev/null || true
+  fi
+  [ -n "$TMP" ] && rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+# ------------------------------------------------------------------ 1. 出包
+say "1. 出包（x86 + arm）"
+if [ "$BUILD" = "1" ]; then
+  for arch in amd64 arm64; do
+    plat=$([ "$arch" = amd64 ] && echo x86 || echo arm)
+    if ARCH="$arch" VERSION="${VERSION:-0.1.0}" CHANGELOG="${CHANGELOG:-验收构建}" \
+         bash build-local.sh >"/tmp/bunmgr-build-$plat.log" 2>&1; then
+      ok "出包 $plat" "$(ls -l dist-fpk/bunmgr-*-$plat.fpk | awk '{print $5" bytes"}')"
+    else
+      bad "出包 $plat" "见 /tmp/bunmgr-build-$plat.log"
+      tail -20 "/tmp/bunmgr-build-$plat.log"
+    fi
+  done
+else
+  skip "出包" "--no-build"
+fi
+
+# ------------------------------------------------------------- 2. 包结构判据
+say "2. 包结构判据（fpk 是 gzip tar，不是 zip）"
+for f in dist-fpk/*.fpk; do
+  [ -f "$f" ] || { bad "包存在" "dist-fpk/ 下没有 .fpk"; continue; }
+  base=$(basename "$f")
+
+  # 判据 2.1：payload 里的 bin/bun 必须是 KB 级 shim，不是 150 MB 二进制
+  size=$(tar -xzOf "$f" ./app.tgz 2>/dev/null | tar -tvz 2>/dev/null | awk '$NF=="bin/bun"{print $3; exit}')
+  if [ -z "$size" ]; then
+    bad "$base 内 bin/bun" "找不到 bin/bun"
+  elif [ "$size" -lt 8192 ]; then
+    ok "$base 内 bin/bun 是 shim" "${size} 字节（< 8 KB，不是真二进制）"
+  else
+    bad "$base 内 bin/bun 是 shim" "${size} 字节 —— fpk 里混进了真 bun 二进制？"
+  fi
+
+  # 判据 2.2：桌面入口 ui/ 在 payload 根（fnpack 才能打成功）
+  if tar -tzf "$f" ./app.tgz >/dev/null 2>&1 && \
+     tar -xzOf "$f" ./app.tgz 2>/dev/null | tar -tz 2>/dev/null | grep -q '^ui/config$'; then
+    ok "$base 有 ui/config" "payload 根下的桌面入口就位"
+  else
+    bad "$base 有 ui/config" "payload 里没有 ui/config（desktop_uidir 会指向空气）"
+  fi
+
+  # 判据 2.3：manifest 三字段已渲染
+  if tar -xzOf "$f" ./manifest 2>/dev/null | grep -q '\${'; then
+    bad "$base manifest 已渲染" "仍有未替换占位符"
+  else
+    ok "$base manifest 已渲染" "$(tar -xzOf "$f" ./manifest 2>/dev/null | awk -F= '/^appname|^version/{printf "%s=%s ", $1, $2}')"
+  fi
+done
+
+# --------------------------------------------------------- 3. 起面板（临时）
+say "3. 起面板实例（临时数据根，不安装进系统）"
+TMP="$(mktemp -d /tmp/bunmgr-accept.XXXXXX)"
+FPK_X86=$(ls dist-fpk/*-x86.fpk 2>/dev/null | head -1)
+if [ -z "$FPK_X86" ]; then
+  bad "起面板" "没有 x86 包，无法启动"
+else
+  mkdir -p "$TMP/outer" "$TMP/var"
+  tar -xzf "$FPK_X86" -C "$TMP/outer" ./app.tgz
+  tar -xzf "$TMP/outer/app.tgz" -C "$TMP/app"
+  APP="$TMP/app"
+  SOCK="$TMP/app.sock"
+
+  BUNMGR_SOCK="$SOCK" BUNMGR_BASEURL=/app/bunmgr \
+  BUNMGR_VAR="$TMP/var" BUNMGR_APPDEST="$APP" \
+    "$APP/bin/bunmgr" >>"$TMP/panel.log" 2>&1 &
+  PANEL_PID=$!
+
+  for _ in $(seq 1 50); do [ -S "$SOCK" ] && break; sleep 0.2; done
+  if [ -S "$SOCK" ]; then
+    ok "面板 socket 就位" "$SOCK（pid=$PANEL_PID）"
+  else
+    bad "面板 socket 就位" "10 秒内没起来，见 $TMP/panel.log"
+    tail -20 "$TMP/panel.log"
+  fi
+
+  api() { curl -s --unix-socket "$SOCK" "http://x$1"; }
+
+  if [ -S "$SOCK" ]; then
+    # 判据 3.1：首屏接口
+    if api /api/state | grep -q '"panelVersion"'; then
+      ok "/api/state" "$(api /api/state | python3 -c 'import json,sys;d=json.load(sys.stdin);print("panel=%s bun=%r ready=%s"%(d["panelVersion"],d["bunVersion"],d["runtimeReady"]))' 2>/dev/null)"
+    else
+      bad "/api/state" "返回异常"
+    fi
+
+    # 判据 3.2：内置镜像清单非空且带模板占位符
+    n=$(api /api/config | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["mirrors"]))' 2>/dev/null)
+    if [ -n "$n" ] && [ "$n" -ge 5 ]; then
+      ok "内置镜像清单" "$n 条"
+    else
+      bad "内置镜像清单" "只有 $n 条"
+    fi
+
+    # 判据 3.3：前端可访问
+    code=$(curl -s -o /dev/null -w '%{http_code}' --unix-socket "$SOCK" http://x/app/bunmgr/ 2>/dev/null)
+    if [ "$code" = "200" ]; then ok "面板前端" "HTTP 200"; else bad "面板前端" "HTTP $code"; fi
+  fi
+
+  # --------------------------------------------------- 4. 运行时链路（需联网）
+  say "4. 运行时链路判据"
+  if [ "$DOWNLOAD" = "0" ]; then
+    skip "镜像回落 / 回滚 / shim" "--no-download"
+  elif [ -S "$SOCK" ]; then
+    python3 tests/accept_runtime.py "$SOCK" "$APP" "$TMP/var" || bad "运行时链路" "accept_runtime.py 退出非 0（详见上方输出）"
+
+    # 校验拒绝单独跑：它自带 mock HTTP 服务
+    python3 tests/accept_checksum.py "$SOCK" "$TMP/var" || bad "校验拒绝" "accept_checksum.py 退出非 0（详见上方输出）"
+  else
+    skip "运行时链路" "面板没起来"
+  fi
+fi
+
+# ------------------------------------------------------------------- 汇总
+say "汇总"
+printf '  PASS %d   FAIL %d   SKIP %d\n' "$PASS" "$FAIL" "$SKIP"
+if [ "$FAIL" -gt 0 ]; then
+  printf '  失败项：%s\n' "${FAILED_NAMES[*]}"
+  exit 1
+fi
+echo "  全部通过"

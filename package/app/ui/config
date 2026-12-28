@@ -1,0 +1,15 @@
+{
+  ".url": {
+    "bunmgr.Application": {
+      "title": "Bun 管理器",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/bunmgr",
+      "gatewaySocket": "app.sock",
+      "url": "/app/bunmgr/",
+      "allUsers": false,
+      "fileTypes": []
+    }
+  }
+}

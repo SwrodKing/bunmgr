@@ -1,0 +1,27 @@
+# 构建产物
+.build/
+dist-fpk/
+*.fpk
+backend/bunmgr
+.git.gocache/
+
+# Go 缓存（构建脚本默认落 /tmp，保险起见也忽略仓库内可能出现的）
+.gocache/
+.gopath/
+
+# 二进制图标：以 base64 存在 tools/icons/ 下，由 tools/prepare-icons.sh 还原。
+# PNG 是二进制，走不了「只接受文本内容」的文件同步通道；本地与 CI 都需要跑一次
+# prepare-icons.sh（build-local.sh 与 release.yml 都已内置这一步）。
+# 注意：CI 首次发布时会用 `git add -f` 把它们补进仓库一次，让应用源索引里的
+# icon_url / readme_url 有真实文件可达；之后 checkout 自带图标，prepare-icons 变空操作。
+package/ICON.PNG
+package/ICON_256.PNG
+package/app/ui/images/icon_64.png
+package/app/ui/images/icon_256.png
+assets/bunmgr/ICON.PNG
+assets/bunmgr/ICON_256.PNG
+
+# 编辑器与系统
+.DS_Store
+*.swp
+*~

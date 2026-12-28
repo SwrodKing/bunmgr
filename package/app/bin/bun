@@ -1,0 +1,44 @@
+#!/bin/bash
+# ==============================================================================
+# bunmgr · bun 命令入口 shim（bun / bunx 同一个内容，靠 argv[0] 区分）
+#
+# 为什么要有它：bun 二进制不随 fpk 发布，它躺在 $TRIM_PKGVAR/runtime/versions/<ver>，
+# 由面板随时替换。平台 usr-local-linker 只认 payload 里的固定文件，所以入口放这里，
+# 由 shim 每次转发到「当前版本」——换版本不需要重装 fpk。
+#
+# 找运行时的两条线索（依次尝试）：
+#   1. payload 旁的 runtime-root 指针文件（安装/升级时写入，值 = 运行时根目录绝对路径）
+#   2. /var/apps/bunmgr/var/runtime —— 平台固定软链，指向 @appdata/bunmgr
+#
+# argv[0] 必须原样带过去：bun 靠它判断自己是不是被当成 `bunx` / `node` 调用，
+# 用 `exec -a` 保住，所以这里必须是 bash 而不是 dash。
+# ==============================================================================
+set -u
+
+me=$(basename -- "$0")
+self=$(readlink -f -- "$0" 2>/dev/null || printf '%s' "$0")
+ptr="$(dirname -- "$self")/../runtime-root"
+
+root=""
+if [ -r "$ptr" ]; then
+  root=$(head -n 1 "$ptr" 2>/dev/null | tr -d '\r\n')
+fi
+if [ -z "$root" ] && [ -d /var/apps/bunmgr/var/runtime ]; then
+  root=/var/apps/bunmgr/var/runtime
+fi
+
+bin="${root:-/dev/null}/current/bin/bun"
+
+if [ ! -x "$bin" ]; then
+  cat >&2 <<EOF
+bun 运行时还没有安装（或 current 链接指向的版本已缺失）。
+
+修复方式：打开飞牛桌面 →「Bun 管理器」→ 版本页 → 点「安装 / 更新」。
+也可在本机执行：sudo /var/apps/bunmgr/target/bin/bunmgr ensure-runtime
+
+查找路径：${bin}
+EOF
+  exit 127
+fi
+
+exec -a "$me" "$bin" "$@"

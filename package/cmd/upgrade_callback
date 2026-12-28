@@ -1,0 +1,53 @@
+#!/bin/bash
+# ==============================================================================
+# 升级后：刷新命令入口与 runtime-root 指针。
+#
+# 升级只替换 payload（面板 + shim），$TRIM_PKGVAR 下的 runtime/versions 与
+# state.json 不受影响——这正是「面板自更新」与「fpk 升级」解耦的技术基础。
+# 所以这里**不碰运行时**，只保证入口还通。
+# ==============================================================================
+set -u
+
+APPNAME="bunmgr"
+PKGVAR="${TRIM_PKGVAR:?}"
+APPDEST="${TRIM_APPDEST:?}"
+LOG="$PKGVAR/info.log"
+TMPLOG="${TRIM_TEMP_LOGFILE:-}"
+HELPER="$APPDEST/bun-link.sh"
+
+emit() {
+  printf '%s - [upgrade] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null || true
+  [ -n "$TMPLOG" ] && printf '[upgrade] %s\n' "$*" >> "$TMPLOG" 2>/dev/null || true
+  echo "[upgrade] $*"
+}
+
+chmod 0755 "$APPDEST/bin/$APPNAME" "$APPDEST/bin/bun" "$APPDEST/bin/bunx" 2>/dev/null || true
+chmod 0755 "$HELPER" 2>/dev/null || true
+
+# payload 被整体替换后 runtime-root 指针会丢，重写一次
+printf '%s\n' "$PKGVAR/runtime" > "$APPDEST/runtime-root" 2>/dev/null || true
+
+if [ -f "$HELPER" ]; then
+  bash "$HELPER" ensure >> "$LOG" 2>&1 || true
+  emit "命令入口已刷新，指向新 payload 的 shim"
+else
+  emit "缺少 $HELPER，跳过命令入口刷新（平台 usr-local-linker 仍会处理）"
+fi
+
+if [ -x "$PKGVAR/runtime/current/bin/bun" ]; then
+  CUR="$(readlink -f "$PKGVAR/runtime/current" 2>/dev/null | xargs -r basename)"
+  emit "运行时保持不变：$CUR（升级 fpk 不会动它）"
+else
+  emit "运行时尚未安装，应用启动后会补装"
+fi
+
+# 升级后把旧进程停掉，交给平台按新 payload 重新拉起（cmd/main 的 status 会如实回答）
+if [ -s "$PKGVAR/app.pid" ]; then
+  OLD_PID="$(head -n 1 "$PKGVAR/app.pid" | tr -d '[:space:]')"
+  if [ -n "$OLD_PID" ] && [ -r "/proc/$OLD_PID/cmdline" ]; then
+    kill -TERM "$OLD_PID" 2>/dev/null || true
+    emit "已请求旧面板进程退出（pid=$OLD_PID），平台会按新 payload 重新拉起"
+  fi
+  rm -f "$PKGVAR/app.pid" 2>/dev/null || true
+fi
+exit 0

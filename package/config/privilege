@@ -1,0 +1,7 @@
+{
+  "username": "bunmgr",
+  "groupname": "bunmgr",
+  "defaults": {
+    "run-as": "package"
+  }
+}

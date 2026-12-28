@@ -1,0 +1,103 @@
+#!/bin/bash
+# ==============================================================================
+# 卸载后：撤掉命令入口、还原被接管的旧命令、按用户选择决定运行时去留。
+#
+# 自带清理逻辑（不调 payload 里的 bun-link.sh）——uninstall_callback 执行时
+# payload 可能已被平台清掉，脚本必须自足。
+#
+# 路径护栏（purge 会 rm -rf，必须逐条确认）：
+#   · 只删「指向本应用」的链接，别处来的 /usr/local/bin/bun 一根手指都不动；
+#   · 还原记录（preserved-usr-local-bin-*）只在 TRIM_PKGVAR 下才读；
+#   · PKGVAR 必须先过白名单校验，且末级目录名等于本应用名，否则 purge 降级为 keep；
+#   · 还原目标已不存在就只清理，不制造悬空链接。
+# ==============================================================================
+set -u
+
+APPNAME="bunmgr"
+BINS="bun bunx"
+LINKDIR="/usr/local/bin"
+PKGVAR="${TRIM_PKGVAR:-}"
+MODE="${wizard_uninstall_mode:-keep}"
+
+log() {
+  printf '%s - [uninstall] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" \
+    >> "${TRIM_TEMP_LOGFILE:-/dev/null}" 2>/dev/null || true
+  echo "[uninstall] $1"
+}
+
+resolve() { readlink -f "$1" 2>/dev/null || printf '%s' "$1"; }
+
+# ── 0. PKGVAR 白名单 ─────────────────────────────────────────────────────────
+# 判据两条同时成立才算可删：① 形如 /vol<N>/@appdata/<name>；② 末级目录名 == 本应用名。
+# 只做前缀匹配不够——TRIM_PKGVAR 被外部注入成 /vol1/@appdata 时，
+# 一次 `rm -rf "$PKGVAR/runtime"` 会删掉整个卷的应用数据根。
+PKGVAR_OK=0
+if [ -n "$PKGVAR" ]; then
+  case "$PKGVAR" in
+    /vol1/@appdata/*|/vol2/@appdata/*|/vol3/@appdata/*|/vol4/@appdata/*|\
+    /vol5/@appdata/*|/vol6/@appdata/*|/vol7/@appdata/*|/vol8/@appdata/*)
+      if [ "$(basename "$PKGVAR")" = "$APPNAME" ]; then
+        PKGVAR_OK=1
+      else
+        log "PKGVAR 末级目录不是 $APPNAME（得到 $(basename "$PKGVAR")），purge 降级为 keep"
+      fi
+      ;;
+    *)
+      log "PKGVAR 不在白名单内（$PKGVAR），purge 降级为 keep"
+      ;;
+  esac
+fi
+
+for bin in $BINS; do
+  LINK="$LINKDIR/$bin"
+  REC="${PKGVAR:+$PKGVAR/preserved-usr-local-bin-$bin}"
+
+  # ── 1. 移除本应用建立的命令入口 ────────────────────────────────────────────
+  if [ -L "$LINK" ]; then
+    TARGET="$(readlink "$LINK" 2>/dev/null || true)"
+    case "$TARGET" in
+      /var/apps/$APPNAME/*|/vol*/@appcenter/$APPNAME/*)
+        rm -f "$LINK" 2>/dev/null && log "已移除命令入口 $LINK（原指向 $TARGET）"
+        ;;
+      *)
+        log "$LINK 指向别处（$TARGET），不属于本应用，不动它"
+        ;;
+    esac
+  fi
+
+  # ── 2. 还原安装时接管的旧命令 ─────────────────────────────────────────────
+  if [ "$PKGVAR_OK" = "1" ] && [ -n "${REC:-}" ] && [ -s "$REC" ]; then
+    PREV="$(head -n 1 "$REC" | tr -d '\r\n')"
+    if [ -n "$PREV" ] && { [ -e "$PREV" ] || [ -L "$PREV" ]; }; then
+      if [ ! -e "$LINK" ] && [ ! -L "$LINK" ]; then
+        ln -sfn "$PREV" "$LINK" 2>/dev/null && log "已还原被接管的命令入口：$LINK → $PREV"
+      else
+        log "还原跳过：$LINK 已被别的东西占用"
+      fi
+    else
+      log "记录里的原指向已不存在（${PREV:-空}），不还原，避免悬空链接"
+    fi
+    rm -f "$REC" 2>/dev/null || true
+  fi
+done
+
+# ── 3. 运行时要不要留 ─────────────────────────────────────────────────────
+# keep：保留 runtime（重装后立刻可用，不用再下 150 MB）；
+# purge：连下载缓存、状态与日志一起清掉。只有通过白名单才允许 purge。
+if [ "$PKGVAR_OK" = "1" ] && [ -d "$PKGVAR" ]; then
+  case "$MODE" in
+    purge)
+      rm -rf "$PKGVAR/runtime" "$PKGVAR/state.json" "$PKGVAR/logs" 2>/dev/null || true
+      rm -f "$PKGVAR/app.pid" "$PKGVAR/app.sock" "$PKGVAR/config.env" 2>/dev/null || true
+      log "已清除运行时与状态（purge）：$PKGVAR"
+      ;;
+    *)
+      log "已保留运行时与配置（keep）：$PKGVAR/runtime"
+      ;;
+  esac
+else
+  log "跳过运行时清理（PKGVAR 未通过白名单或不存在），仅完成了命令入口收尾"
+fi
+
+log "卸载完成。用户项目目录、~/.bun 缓存与全局包均未被触碰。"
+exit 0
