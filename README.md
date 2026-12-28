@@ -7,10 +7,10 @@
 应用中心 → 设置 → 应用源 → 添加：
 
 ```
-https://github.com/OWNER/bunmgr
+https://github.com/SwrodKing/bunmgr
 ```
 
-装完在桌面点「Bun 管理器」。包内自带一个默认版本（见 Release 说明），首次启动会自动补装最新稳定版。
+装完在桌面点「Bun 管理器」。包内**不含** bun 二进制：首次启动时面板在后台自动下载最新稳定版并切换（实测约 25 秒完成 80 MB 下载 + 校验 + 切换），也可以直接到「版本」页手动选版本。
 
 命令行入口 `/usr/local/bin/bun` 与 `/usr/local/bin/bunx` 指向包内 shim，再由 shim 转发到当前选中的版本：
 
@@ -71,10 +71,13 @@ shim 与面板解耦：面板停了，`bun` 照常可用。
 ARCH=amd64 VERSION=0.1.0 CHANGELOG="首版" bash build-local.sh
 # 产物：dist-fpk/bunmgr-0.1.0-x86.fpk
 
-# 验收（判据见 docs/architecture.md 第九节）
-bash tests/accept.sh 0.1.0            # 静态 + 面板拉起
-bash tests/accept.sh 0.1.0 --full     # 追加真实下载/校验/回滚（约 80 MB 流量）
+# 验收：出包 + 验包结构 + 起临时面板 + 跑运行时判据
+bash tests/accept.sh                  # 全量（含约 80 MB 下载）
+bash tests/accept.sh --no-download    # 只验包结构与面板拉起
+bash tests/accept.sh --no-build       # 复用 dist-fpk/ 里现成的包
 ```
+
+验收全程不装进系统：面板起在一个临时目录里，结束时整目录删除，不动 `/usr/local/bin`。
 
 CI：打 tag 即出双架构 fpk 并更新 `fnpack.json` 索引，见 `.github/workflows/release.yml`。
 

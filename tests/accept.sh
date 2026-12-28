@@ -76,7 +76,12 @@ for f in dist-fpk/*.fpk; do
   base=$(basename "$f")
 
   # 判据 2.1：payload 里的 bin/bun 必须是 KB 级 shim，不是 150 MB 二进制
-  size=$(tar -xzOf "$f" ./app.tgz 2>/dev/null | tar -tvz 2>/dev/null | awk '$NF=="bin/bun"{print $3; exit}')
+  #
+  # 不用 `awk '{...; exit}'`：awk 提前退出会让上游 tar 吃 SIGPIPE，在 `set -o pipefail`
+  # 下整条管道返回非 0，`$( )` 里拿到的赋值也就失败——判据随之随机翻车。
+  # 改成读全流、在 awk 里只打第一个匹配（用 !seen 守卫，不 exit）。
+  size=$(tar -xzOf "$f" app.tgz 2>/dev/null | tar -tvz 2>/dev/null \
+         | awk '$NF=="bin/bun" && !seen {print $3; seen=1}')
   if [ -z "$size" ]; then
     bad "$base 内 bin/bun" "找不到 bin/bun"
   elif [ "$size" -lt 8192 ]; then
@@ -86,18 +91,22 @@ for f in dist-fpk/*.fpk; do
   fi
 
   # 判据 2.2：桌面入口 ui/ 在 payload 根（fnpack 才能打成功）
-  if tar -tzf "$f" ./app.tgz >/dev/null 2>&1 && \
-     tar -xzOf "$f" ./app.tgz 2>/dev/null | tar -tz 2>/dev/null | grep -q '^ui/config$'; then
+  #
+  # 这里踩过一个坑：原来写 `tar | tar | grep -q`，grep 命中即退出 → 上游 tar 收 SIGPIPE
+  # → pipefail 下管道非 0 → 判据误报 FAIL。实测同一批包 ARM 过、x86 不过，纯属竞态。
+  # 改成 grep -c（读全流）+ `|| true`：计数本身不会提前关管道。
+  ui_n=$(tar -xzOf "$f" app.tgz 2>/dev/null | tar -tz 2>/dev/null | grep -c '^ui/config$' || true)
+  if [ "${ui_n:-0}" -ge 1 ]; then
     ok "$base 有 ui/config" "payload 根下的桌面入口就位"
   else
     bad "$base 有 ui/config" "payload 里没有 ui/config（desktop_uidir 会指向空气）"
   fi
 
   # 判据 2.3：manifest 三字段已渲染
-  if tar -xzOf "$f" ./manifest 2>/dev/null | grep -q '\${'; then
+  if tar -xzOf "$f" manifest 2>/dev/null | grep -q '\${'; then
     bad "$base manifest 已渲染" "仍有未替换占位符"
   else
-    ok "$base manifest 已渲染" "$(tar -xzOf "$f" ./manifest 2>/dev/null | awk -F= '/^appname|^version/{printf "%s=%s ", $1, $2}')"
+    ok "$base manifest 已渲染" "$(tar -xzOf "$f" manifest 2>/dev/null | awk -F= '/^appname|^version/{printf "%s=%s ", $1, $2}')"
   fi
 done
 
@@ -108,8 +117,10 @@ FPK_X86=$(ls dist-fpk/*-x86.fpk 2>/dev/null | head -1)
 if [ -z "$FPK_X86" ]; then
   bad "起面板" "没有 x86 包，无法启动"
 else
-  mkdir -p "$TMP/outer" "$TMP/var"
-  tar -xzf "$FPK_X86" -C "$TMP/outer" ./app.tgz
+  # 必须先建 $TMP/app：tar -C 不创建目标目录，缺了会报
+  # "Cannot open: No such file or directory"，后面面板自然起不来。
+  mkdir -p "$TMP/outer" "$TMP/app" "$TMP/var"
+  tar -xzf "$FPK_X86" -C "$TMP/outer" app.tgz
   tar -xzf "$TMP/outer/app.tgz" -C "$TMP/app"
   APP="$TMP/app"
   SOCK="$TMP/app.sock"
