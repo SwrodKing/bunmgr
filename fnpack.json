@@ -1,0 +1,52 @@
+{
+  "schema_version": "2",
+  "source_info": {
+    "name": "bunmgr",
+    "author": "SwrodKing",
+    "homepage": "https://github.com/SwrodKing/bunmgr",
+    "description": "Bun 运行时管理器：面板里下载 / 校验 / 切换 bun，包本身不含 150 MB 二进制。换 bun 版本不需要重装应用。"
+  },
+  "apps": {
+    "bunmgr": {
+      "display_name": "Bun 管理器",
+      "desc": "把 bun 运行时的「下载 / 校验 / 切换 / 回滚」做成飞牛面板。fpk 只含面板与两个命令入口 shim，bun 二进制由面板按镜像地址下载、多源 sha256 交叉校验后原子切换；镜像可在面板里启停、排序、自定义。",
+      "platform": [
+        "arm",
+        "x86"
+      ],
+      "categories": [
+        "系统工具"
+      ],
+      "icon_url": "assets/bunmgr/ICON.PNG",
+      "run_as": "package",
+      "is_docker": false,
+      "install_type": "",
+      "distributor": "SwrodKing",
+      "distributor_url": "https://github.com/SwrodKing/bunmgr",
+      "maintainer": "SwrodKing",
+      "maintainer_url": "https://github.com/SwrodKing/bunmgr",
+      "source_author": "oven-sh",
+      "source_author_url": "https://github.com/oven-sh/bun",
+      "service_port": "",
+      "readme_url": "assets/bunmgr/README.md",
+      "releases": {
+        "0.1.0": {
+          "changelog": "跟随发布 0.1.0",
+          "updated_at": "2026-12-28T06:09:53Z",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/SwrodKing/bunmgr/releases/download/v0.1.0/bunmgr-0.1.0-x86.fpk",
+              "sha256": "f4abfb8a103842f9ec6e849229c1317c014ecf792b6000021238bf565e3610d0",
+              "size": 3444224
+            },
+            "arm": {
+              "download_url": "https://github.com/SwrodKing/bunmgr/releases/download/v0.1.0/bunmgr-0.1.0-arm.fpk",
+              "sha256": "fbf7b1cdbcea6e481b9795b6b340e5fa30b88063c2d690bf3fb52973d1e730c0",
+              "size": 3125918
+            }
+          }
+        }
+      }
+    }
+  }
+}
