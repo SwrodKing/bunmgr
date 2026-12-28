@@ -1,0 +1,129 @@
+#!/bin/bash
+# ==============================================================================
+# 生命周期入口（start / stop / status）—— 扩展的最小可运行实现。
+#
+# 与主体的差别：本扩展**不带**任何运行时，它的进程本身就是主体 shim 跑起来的一段
+# JS（见 app/bin/<id>）。所以这里只需要管进程存活与 socket 就位。
+#
+# 进程身份判据用 /proc/<pid>/exe 而不是 kill -0 或 cmdline：
+#   · kill -0 会被 pid 复用骗过，status 假 running；
+#   · cmdline 由调用方可控（exec -a 就能伪造），只有 exe 是内核填的。
+# ==============================================================================
+set -u
+
+APPNAME="bunmgr-ext-skeleton"
+APPDEST="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+PKGVAR="${TRIM_PKGVAR:-/var/apps/$APPNAME/var}"
+SOCK="$APPDEST/$APPNAME.sock"
+BIN="$APPDEST/bin/$APPNAME"
+LOG="$PKGVAR/info.log"
+PID_FILE="$PKGVAR/app.pid"
+
+mkdir -p "$PKGVAR" 2>/dev/null || true
+log_msg() { printf '%s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>"$LOG" 2>/dev/null || true; }
+
+proc_exe() { [ -n "${1:-}" ] && readlink "/proc/$1/exe" 2>/dev/null; }
+
+# 借主体运行时跑起来的进程，exe 指向的是 bun，不是本脚本；所以判据放宽成
+# 「exe 是主体的 bun 且 cmdline 含本扩展 id」——两个条件同时成立才认定是自己。
+check_process() {
+  local pid="$1" exe cmd
+  exe="$(proc_exe "$pid")" || return 1
+  case "$exe" in
+    *bunmgr/target/bin/bun*) ;;
+    *) return 1 ;;
+  esac
+  cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
+  case "$cmd" in
+    *"$APPNAME"*) return 0 ;;
+  esac
+  return 1
+}
+
+find_orphans() {
+  local d pid exe cmd
+  for d in /proc/[0-9]*; do
+    pid="${d#/proc/}"
+    [ "$pid" = "$$" ] && continue
+    exe="$(proc_exe "$pid")" || continue
+    case "$exe" in *bunmgr/target/bin/bun*) ;; *) continue ;; esac
+    cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)
+    case "$cmd" in *"$APPNAME"*) echo "$pid" ;; esac
+  done
+}
+
+status_process() {
+  local pid
+  if [ -s "$PID_FILE" ]; then
+    pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
+    check_process "$pid" && return 0
+    rm -f "$PID_FILE" 2>/dev/null || true
+  fi
+  pid="$(find_orphans | head -n 1)"
+  if [ -n "$pid" ]; then
+    printf '%s' "$pid" >"$PID_FILE" 2>/dev/null || true
+    return 0
+  fi
+  return 1
+}
+
+start_process() {
+  if status_process; then log_msg "已运行，跳过启动"; return 0; fi
+  if [ ! -x "$BIN" ]; then
+    log_msg "缺少可执行入口 $BIN（payload 不完整？）"
+    echo "缺少 $BIN" >&2
+    return 1
+  fi
+
+  local stale
+  for stale in $(find_orphans); do
+    log_msg "清理孤儿进程 pid=$stale"
+    kill -TERM "$stale" 2>/dev/null || true
+    sleep 0.3
+    kill -KILL "$stale" 2>/dev/null || true
+  done
+  [ -S "$SOCK" ] && rm -f "$SOCK" 2>/dev/null || true
+
+  log_msg "Starting $BIN"
+  "$BIN" >>"$LOG" 2>&1 &
+  printf '%s' "$!" >"$PID_FILE"
+
+  # 等 socket 就位再返回：网关在应用「启动完成」后才会连它。
+  local i=0
+  while [ "$i" -lt 50 ]; do
+    [ -S "$SOCK" ] && { log_msg "就绪：$SOCK"; break; }
+    sleep 0.2
+    i=$((i + 1))
+  done
+  [ -S "$SOCK" ] || log_msg "10 秒内未就绪，详见 $LOG"
+  return 0
+}
+
+stop_process() {
+  local pid p
+  if [ -s "$PID_FILE" ]; then
+    pid=$(head -n 1 "$PID_FILE" | tr -d '[:space:]')
+    if check_process "$pid"; then
+      kill -TERM "$pid" 2>/dev/null || true
+      local i=0
+      while check_process "$pid" && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+      check_process "$pid" && kill -KILL "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE" 2>/dev/null || true
+  fi
+  for p in $(find_orphans); do
+    kill -TERM "$p" 2>/dev/null || true
+    sleep 0.3
+    kill -KILL "$p" 2>/dev/null || true
+  done
+  [ -S "$SOCK" ] && rm -f "$SOCK" 2>/dev/null || true
+  log_msg "已停止"
+  return 0
+}
+
+case "${1:-}" in
+  start)  start_process; exit $? ;;
+  stop)   stop_process;  exit $? ;;
+  status) status_process; exit $? ;;
+  *) echo "usage: $0 {start|stop|status}" >&2; exit 1 ;;
+esac

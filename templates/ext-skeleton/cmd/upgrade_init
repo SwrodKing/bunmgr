@@ -1,0 +1,4 @@
+#!/bin/bash
+# 升级前：无需准备。payload 会被整体替换，数据在 TRIM_PKGVAR 下不受影响。
+set -u
+exit 0

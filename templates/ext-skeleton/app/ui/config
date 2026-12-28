@@ -1,0 +1,15 @@
+{
+  ".url": {
+    "bunmgr-ext-skeleton.Application": {
+      "title": "依赖扩展示例",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/bunmgr-ext-skeleton",
+      "gatewaySocket": "bunmgr-ext-skeleton.sock",
+      "url": "/app/bunmgr-ext-skeleton/",
+      "allUsers": false,
+      "fileTypes": []
+    }
+  }
+}

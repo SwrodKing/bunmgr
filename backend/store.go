@@ -16,9 +16,9 @@ const appName = "bunmgr"
 type Mirror struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
-	Kind     string `json:"kind"`     // zip | tgz
-	Asset    string `json:"asset"`    // 资产 URL 模板
-	Sum      string `json:"sum"`      // SHASUMS256.txt URL 模板（可空）
+	Kind     string `json:"kind"`  // zip | tgz
+	Asset    string `json:"asset"` // 资产 URL 模板
+	Sum      string `json:"sum"`   // SHASUMS256.txt URL 模板（可空）
 	Enabled  bool   `json:"enabled"`
 	Priority int    `json:"priority"` // 数字小的先用
 	Builtin  bool   `json:"builtin"`  // 内置项不可删，只能停用
@@ -103,10 +103,11 @@ func (s *Store) Config() Config {
 // State 返回运行时状态。
 //
 // **必须按磁盘 mtime 失效重读**，不能只返回内存副本：
-//   · `bunmgr ensure-runtime` 是**另一个进程**（cmd/main 的 start 分支后台起的），
-//     它写 state.json 时主面板进程的内存副本还是旧的；
-//   · 实测后果：自检页报「state 与磁盘一致 FAIL，state.current= 空 / 磁盘=1.5.0」，
-//     面板概览也不显示来源镜像——数据是对的，只是读的是自己的旧缓存。
+//
+//	· `bunmgr ensure-runtime` 是**另一个进程**（cmd/main 的 start 分支后台起的），
+//	  它写 state.json 时主面板进程的内存副本还是旧的；
+//	· 实测后果：自检页报「state 与磁盘一致 FAIL，state.current= 空 / 磁盘=1.5.0」，
+//	  面板概览也不显示来源镜像——数据是对的，只是读的是自己的旧缓存。
 //
 // 判据用 (mtime, size) 而不是只看内容：state.json 很小，重读成本可忽略，
 // 而 mtime 粒度在 ext4 上是纳秒，足以区分两次切换。

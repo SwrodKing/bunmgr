@@ -27,6 +27,10 @@ type Env struct {
 	// 桌面访问走网关 socket，与它互不依赖；它只服务 curl / 自动化脚本。
 	// 空值 = 不开这条通道（默认就是这样，少一个暴露面）。
 	HTTPAddr string // BUNMGR_HTTP_ADDR
+
+	// AppsRoot 是平台应用目录根。默认 /var/apps，可用 BUNMGR_APPS_ROOT 覆盖——
+	// 验收脚本要在一个临时目录里伪造整棵应用树，没有这个开关就只能往系统目录写。
+	AppsRoot string // BUNMGR_APPS_ROOT
 }
 
 func getenv(k, def string) string {
@@ -39,13 +43,14 @@ func getenv(k, def string) string {
 func loadEnv() Env {
 	appDest := getenv("BUNMGR_APPDEST", "/var/apps/"+appName+"/target")
 	e := Env{
-		Sock:    getenv("BUNMGR_SOCK", filepath.Join(appDest, "app.sock")),
-		BaseURL: getenv("BUNMGR_BASEURL", "/app/"+appName),
-		VarDir:  getenv("BUNMGR_VAR", "/var/apps/"+appName+"/var"),
-		AppDest: appDest,
+		Sock:     getenv("BUNMGR_SOCK", filepath.Join(appDest, "app.sock")),
+		BaseURL:  getenv("BUNMGR_BASEURL", "/app/"+appName),
+		VarDir:   getenv("BUNMGR_VAR", "/var/apps/"+appName+"/var"),
+		AppDest:  appDest,
 		Proxy:    os.Getenv("BUNMGR_PROXY"),
 		Version:  buildVersion,
 		HTTPAddr: strings.TrimSpace(os.Getenv("BUNMGR_HTTP_ADDR")),
+		AppsRoot: getenv("BUNMGR_APPS_ROOT", "/var/apps"),
 	}
 	return e
 }
@@ -61,7 +66,21 @@ type Paths struct {
 	Logs     string
 	LogFile  string
 	AppDest  string
+
+	// Lib 是 B 层库扩展的落盘目录（无进程，只被 bun import）。
+	//
+	// A 层扩展**没有**对应的共享注册目录，这不是遗漏：实测 `/var/apps/<app>/var`
+	// 是 `drwxrwx--- <app>:<app>`、ACL `group::--- other::---`，别的应用用户连 `ls`
+	// 都被拒；跨应用写只在 trimacl 放宽的瞬间成立，不可依赖。扩展的注册清单放在
+	// 它自己的 payload 根（`/var/apps/<ext>/target/extension.json`，全局可读），
+	// 随 fpk 一起装、一起升级、一起删——主体只读扫描，两侧都不需要任何写权限。
+	Lib string
+	// AppsRoot 是平台的应用目录根（只读）：扫 */manifest 找声明依赖本应用的应用。
+	AppsRoot string
 }
+
+// appsRootOrDefault 从环境取应用目录根（验收脚本会在临时目录伪造整棵树）。
+func appsRootOrDefault() string { return getenv("BUNMGR_APPS_ROOT", "/var/apps") }
 
 func newPaths(varDir, appDest string) Paths {
 	rt := filepath.Join(varDir, "runtime")
@@ -76,12 +95,21 @@ func newPaths(varDir, appDest string) Paths {
 		Logs:     logs,
 		LogFile:  filepath.Join(logs, "update.log"),
 		AppDest:  appDest,
+		Lib:      filepath.Join(varDir, "lib"),
+		AppsRoot: appsRootOrDefault(),
 	}
 }
 
 func (p Paths) Ensure() error {
-	for _, d := range []string{p.Var, p.Runtime, p.Versions, p.Logs} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+	for _, d := range []string{p.Var, p.Runtime, p.Versions, p.Logs, p.Lib} {
+		// Lib 给 0o777 是刻意的：库扩展由主体自己装、但可能被别的应用（同属 AppUsers）
+		// 读取或替换。写死比依赖 trimacl 的现行策略更稳——策略一变，装库失败会立刻暴露，
+		// 而不是变成「看起来装上了但 import 不到」。
+		mode := os.FileMode(0o755)
+		if d == p.Lib {
+			mode = 0o777
+		}
+		if err := os.MkdirAll(d, mode); err != nil {
 			return err
 		}
 	}
@@ -104,11 +132,11 @@ func (p Paths) BunBin(version string) string {
 // ---------------------------------------------------------------------------
 
 type archInfo struct {
-	GO     string // runtime.GOARCH
-	Arch   string // 上游命名：x64 / aarch64
-	Plat   string // linux-x64 / linux-aarch64
-	ELF    uint16 // e_machine
-	Pkg    string // @oven/bun-linux-x64
+	GO   string // runtime.GOARCH
+	Arch string // 上游命名：x64 / aarch64
+	Plat string // linux-x64 / linux-aarch64
+	ELF  uint16 // e_machine
+	Pkg  string // @oven/bun-linux-x64
 }
 
 var arch = func() archInfo {

@@ -71,6 +71,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
   <button data-tab="ov" class="on">概览</button>
   <button data-tab="ver">版本</button>
   <button data-tab="mir">镜像</button>
+  <button data-tab="ext">扩展</button>
   <button data-tab="log">日志</button>
 </nav>
 
@@ -171,6 +172,47 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
         <input type="text" class="mono" id="cfgProxy" placeholder="http://127.0.0.1:7890" style="width:220px">
         <button class="btn" id="btnSaveCfg">保存</button>
       </div>
+    </div>
+  </section>
+
+  <!-- 扩展 -->
+  <section id="tab-ext">
+    <div class="card">
+      <h2>应用扩展（A 层：独立 fpk，有进程）</h2>
+      <div class="hint" style="margin-bottom:8px">
+        扩展是独立应用，manifest 里声明 <span class="mono">install_dep_apps = bunmgr</span>，
+        并在自己的 payload 根（<span class="mono" id="extRootHint">/var/apps</span>/&lt;扩展&gt;/target/）
+        放一份 <span class="mono" id="extDirHint">extension.json</span> 作为注册清单。运行时向主体借，不打包自己的 bun。
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <button class="btn" id="btnReloadExt">重新扫描</button>
+        <span class="hint" id="extCount"></span>
+      </div>
+      <table id="extTbl"><thead>
+        <tr><th>扩展</th><th style="width:90px">版本</th><th style="width:110px">状态</th><th>说明</th></tr>
+      </thead><tbody></tbody></table>
+    </div>
+    <div class="card">
+      <h2>库扩展（B 层：纯 JS/TS，无进程）</h2>
+      <div class="hint" style="margin-bottom:8px">
+        落在 <span class="mono" id="libDirHint">—</span>，由 bun 入口 shim 通过
+        <span class="mono">NODE_PATH</span> 注入，脚本里直接 <span class="mono">import "库名"</span>。
+        等价于 Python 的 site-packages。
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <input type="text" class="mono" id="libName" placeholder="包名，如 ml-matrix 或 @scope/name" style="flex:1;min-width:200px">
+        <input type="text" class="mono" id="libVer" placeholder="版本（空=latest）" style="width:150px">
+        <button class="btn primary" id="btnAddLib">安装</button>
+        <button class="btn" id="btnReloadLib">刷新</button>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <input type="text" class="mono" id="libURL" placeholder="或直接给 tarball 地址（内网/自建包）" style="flex:1;min-width:240px">
+        <input type="text" class="mono" id="libSHA" placeholder="sha256（可选）" style="width:200px">
+      </div>
+      <pre class="log" id="libJobLog" style="display:none;margin-bottom:10px"></pre>
+      <table id="libTbl"><thead>
+        <tr><th>库</th><th style="width:100px">版本</th><th style="width:80px">大小</th><th>入口</th><th style="width:70px"></th></tr>
+      </thead><tbody></tbody></table>
     </div>
   </section>
 
@@ -417,6 +459,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
       b.classList.add("on");
       $("#tab-" + b.dataset.tab).classList.add("on");
       if (b.dataset.tab === "log") loadLog();
+      if (b.dataset.tab === "ext"){ loadExt(); loadLib(); }
     });
   });
 
@@ -553,6 +596,113 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
     }).catch(function(e){ toast(e.message, true); });
   }
   $("#btnReloadLog").addEventListener("click", loadLog);
+
+  /* ---------------- 扩展 ---------------- */
+  var EXT_STATE = {
+    "ready":           ["ok",   "就绪"],
+    "not-registered":  ["warn", "未注册"],
+    "app-missing":     ["warn", "应用已不在"],
+    "api-too-new":     ["err",  "契约过新"],
+    "socket-missing":  ["warn", "socket 未就绪"],
+    "runtime-missing": ["warn", "缺运行时"],
+    "broken":          ["err",  "异常"]
+  };
+
+  function loadExt(){
+    api("api/extensions").then(function(r){
+      var list = r.extensions || [];
+      $("#extDirHint").textContent = r.manifestName || "extension.json";
+      $("#extRootHint").textContent = r.appsRoot || "/var/apps";
+      $("#libDirHint").textContent = r.libDir || "—";
+      $("#extCount").textContent = list.length
+        ? ("共 " + list.length + " 个，契约版本上限 " + r.maxApiVersion)
+        : "还没有任何扩展。安装一个声明 install_dep_apps = bunmgr 的应用后出现在这里。";
+      var tb = $("#extTbl tbody");
+      tb.innerHTML = list.map(function(e){
+        var st = EXT_STATE[e.state] || ["err", e.state || "未知"];
+        var name = esc(e.displayName || e.id);
+        if (e.panelUrl && e.state === "ready"){
+          name = '<a href="' + esc(e.panelUrl) + '" target="_blank" style="color:var(--acc)">' + name + '</a>';
+        }
+        var meta = [];
+        if (e.provides && e.provides.length) meta.push("提供：" + e.provides.join("/"));
+        if (e.bunRange) meta.push("需要 bun " + e.bunRange);
+        if (!e.registered) meta.push("无注册清单");
+        if (!e.appInstalled) meta.push("平台无此应用");
+        return '<tr>' +
+          '<td><b>' + name + '</b><div class="hint mono">' + esc(e.id) + '</div></td>' +
+          '<td class="mono">' + esc(e.version || e.appVersion || "—") + '</td>' +
+          '<td class="' + st[0] + '">' + esc(st[1]) + '</td>' +
+          '<td><div class="hint">' + esc(e.note || "") + '</div>' +
+            (meta.length ? '<div class="hint">' + esc(meta.join(" · ")) + '</div>' : '') +
+          '</td></tr>';
+      }).join("") || '<tr><td colspan="4" class="hint">（空）</td></tr>';
+    }).catch(function(e){ toast("读扩展清单失败：" + e.message, true); });
+  }
+
+  function loadLib(){
+    api("api/lib").then(function(r){
+      var list = r.libs || [];
+      $("#libDirHint").textContent = r.libDir || "—";
+      var tb = $("#libTbl tbody");
+      tb.innerHTML = list.map(function(l){
+        var badge = l.broken ? '<span class="err">异常</span>'
+                             : (l.resolved ? '<span class="ok">可用</span>' : '<span class="hint">未声明入口</span>');
+        return '<tr>' +
+          '<td><b>' + esc(l.id) + '</b>' + (l.description ? '<div class="hint">' + esc(l.description) + '</div>' : '') +
+            (l.note ? '<div class="err">' + esc(l.note) + '</div>' : '') + '</td>' +
+          '<td class="mono">' + esc(l.version || "—") + '</td>' +
+          '<td class="mono">' + fmtSize(l.size) + '</td>' +
+          '<td class="mono">' + esc(l.entry || "—") + ' ' + badge + '</td>' +
+          '<td><button class="btn danger" data-librm="' + esc(l.id) + '">删除</button></td>' +
+        '</tr>';
+      }).join("") || '<tr><td colspan="5" class="hint">还没有安装任何库</td></tr>';
+    }).catch(function(e){ toast("读库清单失败：" + e.message, true); });
+  }
+
+  function installLib(){
+    var body = {
+      name: $("#libName").value.trim(),
+      version: $("#libVer").value.trim(),
+      url: $("#libURL").value.trim(),
+      sha256: $("#libSHA").value.trim()
+    };
+    if (!body.name && !body.url){ toast("填包名或 tarball 地址", true); return; }
+    var box = $("#libJobLog");
+    box.style.display = "block";
+    box.textContent = "准备中…";
+    api("api/lib", { method:"POST", body: body }).then(function(r){
+      if (!r.job) return;
+      var tick = function(){
+        api("api/job?id=" + encodeURIComponent(r.job)).then(function(j){
+          box.textContent = (j.lines || []).join("\n") || (j.stage || "");
+          box.scrollTop = box.scrollHeight;
+          if (j.status === "running"){ setTimeout(tick, 600); }
+          else {
+            if (j.status === "error") toast("安装失败：" + (j.error || ""), true);
+            else toast("已安装");
+            loadLib();
+          }
+        }).catch(function(){});
+      };
+      tick();
+    }).catch(function(e){ box.textContent = "失败：" + e.message; toast(e.message, true); });
+  }
+
+  $("#btnReloadExt").addEventListener("click", loadExt);
+  $("#btnReloadLib").addEventListener("click", loadLib);
+  $("#btnAddLib").addEventListener("click", installLib);
+
+  document.addEventListener("click", function(ev){
+    var t = ev.target;
+    if (!(t instanceof HTMLElement)) return;
+    if (t.dataset.librm){
+      if (!confirm("删除库 " + t.dataset.librm + "？")) return;
+      api("api/lib?action=remove", { method:"POST", body:{ id: t.dataset.librm } }).then(function(){
+        toast("已删除"); loadLib();
+      }).catch(function(e){ toast(e.message, true); });
+    }
+  });
 
   refreshAll();
   setInterval(function(){

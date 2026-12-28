@@ -1,0 +1,64 @@
+#!/bin/bash
+# ==============================================================================
+# 安装后：验证 payload、自检主体运行时是否可用、把结论写进日志。
+#
+# 刻意**不做**的事：
+#   · 不往主体的 $TRIM_PKGVAR 里写注册文件。实测 /var/apps/bunmgr/var 是
+#     drwxrwx--- bunmgr:bunmgr、ACL group::--- other::---，别的应用用户连 ls 都被拒。
+#     注册清单放在**自己 payload 根**的 extension.json（随 fpk 装/升级/删），
+#     主体只读扫描，两侧都不需要任何跨应用写权限。
+#   · 不下载、不启动任何东西。运行时由主体自己管，扩展只消费。
+# ==============================================================================
+set -u
+
+APPNAME="bunmgr-ext-skeleton"
+PKGVAR="${TRIM_PKGVAR:?}"
+APPDEST="${TRIM_APPDEST:?}"
+LOG="$PKGVAR/info.log"
+TMPLOG="${TRIM_TEMP_LOGFILE:-}"
+MAIN_BIN="/var/apps/bunmgr/target/bin/bun"
+
+emit() {
+  printf '%s - [install] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG" 2>/dev/null || true
+  [ -n "$TMPLOG" ] && printf '[install] %s\n' "$*" >> "$TMPLOG" 2>/dev/null || true
+  echo "[install] $*"
+}
+
+mkdir -p "$PKGVAR" 2>/dev/null || true
+
+# ── 1. payload 完整性 ────────────────────────────────────────────────────────
+missing=""
+for f in "bin/$APPNAME" "extension.json" "ui/config"; do
+  [ -f "$APPDEST/$f" ] || missing="$missing $f"
+done
+if [ -n "$missing" ]; then
+  emit "payload 不完整，缺少：$missing"
+  [ -n "$TMPLOG" ] && echo "安装包不完整：缺少$missing" >> "$TMPLOG"
+  exit 1
+fi
+chmod 0755 "$APPDEST/bin/$APPNAME" 2>/dev/null || true
+
+# ── 2. 注册清单自检：id 必须与包名一致，否则主体会把这条判成 manifest-bad ────
+EXT_ID=$(sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$APPDEST/extension.json" 2>/dev/null | head -n 1)
+if [ "$EXT_ID" != "$APPNAME" ]; then
+  emit "extension.json 的 id（${EXT_ID:-空}）与包名（$APPNAME）不一致，主体会拒绝加载"
+  exit 1
+fi
+emit "注册清单自检通过：id=$EXT_ID"
+
+# ── 3. 主体运行时是否可用（只报告，不判失败）─────────────────────────────────
+# 这不是启动闸：主体可能刚装、还在后台下运行时。扩展必须能在「运行时还没到位」
+# 的状态下正常存在，只是依赖运行时的功能降级。
+if [ -x "$MAIN_BIN" ]; then
+  BUN_VER="$("$MAIN_BIN" --version 2>/dev/null || true)"
+  if [ -n "$BUN_VER" ]; then
+    emit "主体运行时可用：bun $BUN_VER（经 $MAIN_BIN）"
+  else
+    emit "主体 shim 存在但当前版本不可执行（运行时可能正在装），功能降级"
+  fi
+else
+  emit "主体 shim 不存在（$MAIN_BIN），功能降级；确认 bunmgr 已正确安装"
+fi
+
+emit "安装完成。在「Bun 管理器」→「扩展」页可以看到本扩展"
+exit 0

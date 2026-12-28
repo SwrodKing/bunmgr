@@ -26,6 +26,9 @@ bun 二进制由面板在运行时下载、校验、原子切换。核心约束�
 | `tests/` | 验收脚本 | 判据必须是「真执行 + 看结果」，不接受「大概正常」 |
 | `tools/gen-index.py` | 生成 `fnpack.json` 索引 | 摘要只从 Release 下载的 .fpk 现算，缺文件即退出 1 |
 | `docs/` | 架构与踩坑 | 新踩的坑写进 `docs/pitfalls/`，同一问题只记一条 |
+| `templates/ext-skeleton/` | 扩展脚手架（复制即出包） | 只做演示，不是可用功能；改它要同步 `docs/extensions.md` 的契约表 |
+| `backend/extensions.go` | A 层扩展发现（只读扫 `/var/apps`） | 绝不要改成往 `$TRIM_PKGVAR/extensions/` 共享目录写——跨应用写不成立，见 `docs/extensions.md` 第二节第 6 条 |
+| `backend/lib.go` + `ext_handlers.go` | B 层库扩展（装/删/扫） | `libIDRe` 是唯一防线：放松一格就等于把 `../runtime` 交给请求方 |
 
 ## 三、三条不可回退的判据
 
@@ -50,6 +53,12 @@ cd backend && CGO_ENABLED=0 go build -o /tmp/bunmgr .
 
 # 全量验收（会起一个临时面板实例，不碰系统安装）
 bash tests/accept.sh
+
+# 扩展能力验收（A 层发现判据矩阵 + B 层库装删 + NODE_PATH import）
+bash tests/accept_ext.sh
+
+# 扩展脚手架出包（复制 templates/ext-skeleton/ 后改三处）
+cd templates/ext-skeleton && fnpack build
 ```
 
 ## 五、发版

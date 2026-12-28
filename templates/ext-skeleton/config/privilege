@@ -1,0 +1,5 @@
+{
+  "username": "",
+  "groupname": "",
+  "defaults": { "run-as": "package" }
+}

@@ -1,0 +1,24 @@
+[
+  {
+    "stepTitle": "这是什么",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "bunmgr 扩展示例。<b>必须已装 Bun 管理器</b>：manifest 里写了 <code>install_dep_apps = bunmgr</code>，未装时本包会安装失败。"
+      },
+      {
+        "type": "tips",
+        "helpText": "本扩展<b>不打包自己的 bun</b>，运行时向主体借：主体的 <code>/var/apps/bunmgr/target/bin/bun</code> 永远指向它当前选中的版本。主体在面板里换版本，扩展不用重装也不用重启。"
+      }
+    ]
+  },
+  {
+    "stepTitle": "装完会看到什么",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "桌面会多一个入口；同时在 Bun 管理器的「扩展」页能看到本扩展的状态（就绪 / socket 未起 / 未声明依赖等）。"
+      }
+    ]
+  }
+]

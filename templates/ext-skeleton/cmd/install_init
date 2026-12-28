@@ -1,0 +1,8 @@
+#!/bin/bash
+# 安装前：只做不依赖包内文件的准备。
+# 安装阶段的 callback 一定早于「主体是否已装运行时」这件事有结论，
+# 所以这里不做任何运行时假设。
+set -u
+PKGVAR="${TRIM_PKGVAR:?}"
+mkdir -p "$PKGVAR" 2>/dev/null || true
+exit 0

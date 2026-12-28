@@ -108,12 +108,39 @@ for f in dist-fpk/*.fpk; do
   else
     ok "$base manifest 已渲染" "$(tar -xzOf "$f" manifest 2>/dev/null | awk -F= '/^appname|^version/{printf "%s=%s ", $1, $2}')"
   fi
+
+  # 判据 2.4：install_dep_apps 的分隔符只能是分号
+  #
+  # 2026-12-28 对照实验（docs/extensions.md 第七节）：逗号 `a,b` 与空格 `a b`
+  # 会让**整条声明被平台静默丢弃**——装成功、依赖列为空、不报任何错。
+  # 这种错发布后无从察觉，只能靠静态检查堵在出包前。
+  # awk 里不用 exit：它会让上游 tar 吃 SIGPIPE，pipefail 下整条命令替换非 0（同 2.1 的坑）
+  deps=$(tar -xzOf "$f" manifest 2>/dev/null | awk -F= '/^install_dep_apps/ && !seen {print $2; seen=1}' | tr -d '[:space:]')
+  case ",$deps," in
+    ,,)
+      ok "$base install_dep_apps" "未声明（主体不依赖任何应用）"
+      ;;
+    *,*)
+      bad "$base install_dep_apps 分隔符" "含逗号：$deps —— 平台会静默丢弃整条声明，多依赖必须用分号"
+      ;;
+    *" "*)
+      bad "$base install_dep_apps 分隔符" "含空格：$deps —— 平台会静默丢弃整条声明，多依赖必须用分号"
+      ;;
+    *)
+      ok "$base install_dep_apps 分隔符" "合法（$deps）"
+      ;;
+  esac
 done
 
 # --------------------------------------------------------- 3. 起面板（临时）
 say "3. 起面板实例（临时数据根，不安装进系统）"
 TMP="$(mktemp -d /tmp/bunmgr-accept.XXXXXX)"
-FPK_X86=$(ls dist-fpk/*-x86.fpk 2>/dev/null | head -1)
+# 取**版本最新**的 x86 包，不是字典序第一个。
+#
+# 踩过：dist-fpk/ 里会同时躺着 0.1.0 / 0.1.1 / 0.1.2 / 0.2.0，`ls | head -1`
+# 拿到的是 0.1.0——于是"验收通过"验的是三个版本之前的 payload，新代码一行没跑。
+# 按版本号排序（sort -V）再取末尾，并把选中的包名打进汇总，避免再次误判。
+FPK_X86=$(ls dist-fpk/*-x86.fpk 2>/dev/null | sort -V | tail -1)
 if [ -z "$FPK_X86" ]; then
   bad "起面板" "没有 x86 包，无法启动"
 else
@@ -177,6 +204,7 @@ fi
 
 # ------------------------------------------------------------------- 汇总
 say "汇总"
+printf '  被测包：%s\n' "${FPK_X86:-（无）}"
 printf '  PASS %d   FAIL %d   SKIP %d\n' "$PASS" "$FAIL" "$SKIP"
 if [ "$FAIL" -gt 0 ]; then
   printf '  失败项：%s\n' "${FAILED_NAMES[*]}"

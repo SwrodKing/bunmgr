@@ -28,7 +28,41 @@ shim 与面板解耦：面板停了，`bun` 照常可用。
 | 概览 | 当前版本、node 兼容层、二进制 sha256/大小、来源镜像、包版本、命令链接健康度、自检 |
 | 版本 | 检查最新、选版本安装、任务进度、回滚上一版、删除旧版本 |
 | 镜像 | 内置镜像启停与排序、测试连通性、添加自定义地址 |
+| 扩展 | A 层（独立 fpk 应用）的发现与健康状态；B 层（纯 JS 库）的安装与删除 |
 | 日志 | 下载/校验/切换记录 |
+
+## 扩展
+
+本应用既可独立使用，也可作为**扩展的主体**。扩展分两类，契约完全不同：
+
+### A 层：独立 fpk 应用（有进程、有面板页）
+
+扩展是另一个应用，`manifest` 里声明 `install_dep_apps = bunmgr`，运行时向本应用借，
+**不打包自己的 bun 二进制**（省 150 MB/扩展）。注册方式只有一条：在扩展自己的 payload 根
+放一份 `extension.json`。主体每次打开「扩展」页都重扫 `/var/apps/*/`，**只读，不写任何别人的目录**。
+
+```bash
+cp -a templates/ext-skeleton my-ext     # 改 appname / 进程 / extension.json 三处
+cd my-ext && fnpack build               # 出包即装
+```
+
+判据：装完后「Bun 管理器」→「扩展」页能看到它，状态为 `就绪`。
+完整契约（`apiVersion` 硬闸、状态码含义、为什么不能用共享注册目录）见 [`docs/extensions.md`](docs/extensions.md)。
+
+### B 层：纯 JS/TS 库（无 fpk、无进程）
+
+等效于 Python 的 site-packages。在「扩展」页填 npm 包名即可安装，落到
+`$TRIM_PKGVAR/lib/<id>/`，bun 入口 shim 通过 `NODE_PATH` 注入，于是任意脚本里：
+
+```bash
+bun -e 'import "is-number".then ? 0 : 0'   # 直接 import 到装在 lib/ 下的包
+```
+
+## 与其它 bun 应用的关系
+
+`/usr/local/bin/bun` 是全局唯一入口。如果机器上同时装了 FnDepot 的 `bunjs`，本应用在安装时
+会**记录**原指向而不是静默覆盖，卸载时按记录还原（见 `package/app/bun-link.sh`）。
+两者不宜同时启用作主入口——谁最后接管，`bun` 就指向谁。
 
 ## 镜像
 

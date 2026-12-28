@@ -1,0 +1,10 @@
+#!/bin/bash
+# 卸载：什么都不用清。
+#
+# 注册清单在 payload 里，平台删 payload 就等于注销——这正是选 payload 而非
+# 「主体目录下共享注册表」的原因：不存在残留注册这种状态。
+set -u
+PKGVAR="${TRIM_PKGVAR:-}"
+[ -n "$PKGVAR" ] && printf '%s - [uninstall] payload 已删，注册随包消失\n' \
+  "$(date '+%Y-%m-%d %H:%M:%S')" >> "$PKGVAR/info.log" 2>/dev/null || true
+exit 0

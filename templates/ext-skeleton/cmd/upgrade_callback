@@ -1,0 +1,10 @@
+#!/bin/bash
+# 升级后：payload 被整体替换，注册清单随新 payload 一起更新，无需额外动作。
+set -u
+APPNAME="bunmgr-ext-skeleton"
+PKGVAR="${TRIM_PKGVAR:?}"
+APPDEST="${TRIM_APPDEST:?}"
+printf '%s - [upgrade] payload 已更新，extension.json 随包替换\n' \
+  "$(date '+%Y-%m-%d %H:%M:%S')" >> "$PKGVAR/info.log" 2>/dev/null || true
+chmod 0755 "$APPDEST/bin/$APPNAME" 2>/dev/null || true
+exit 0

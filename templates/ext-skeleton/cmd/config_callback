@@ -1,0 +1,4 @@
+#!/bin/bash
+# 同上。
+set -u
+exit 0

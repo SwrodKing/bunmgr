@@ -118,6 +118,10 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/api/jobs", a.hJobs)
 	mux.HandleFunc("/api/logs", a.hLogs)
 	mux.HandleFunc("/api/selfcheck", a.hSelfCheck)
+	// 扩展：A 层（fpk 应用）发现与 B 层（纯库）管理。
+	// 两者都只读磁盘、不落中心态，删目录即注销。
+	mux.HandleFunc("/api/extensions", a.hExtensions)
+	mux.HandleFunc("/api/lib", a.hLib)
 	// 健康端点：给 cmd/main 的就绪探测与外部脚本用。
 	// 只要进程还能应答就回 ok —— 它回答的是「面板活着吗」，不是「运行时装好了吗」，
 	// 后者由 /api/state 的 runtimeReady 回答，两者别混。

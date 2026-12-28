@@ -130,13 +130,27 @@ else:
         print("    ", ln)
 
 # ---------------------------------------------------------------- T2 回滚
-print("\n== T2 回滚：回到原版本，两版 sha256 必须各自不变 ==")
+print("\n== T2 回滚：回到上一版本，两版 sha256 必须各自不变 ==")
+#
+# 判据要分两种起点，不能一律断言「回到 base_v」：
+#   · 实例本来就有版本 → T1 装的是新版本，回滚目标就是 T1 之前的那个版本；
+#   · 实例从空运行时起步（验收的常态）→ T1 装的是**第一个**版本，根本没有上一版，
+#     此时正确的行为是明确报错并保持 current 不变，而不是乱切或假装成功。
+st2 = api("GET", "/api/state")
+prev = (st2.get("previous") or "").strip()
 cur_before = current()
+prev_sha_before = sha_of(prev) if prev else ""
 r = api("POST", "/api/rollback", {})
 cur_after = current()
-sha_ok = sha_of(base_v) == base_sha
-rec("T2 回滚", r.get("ok") is True and cur_after == base_v and sha_ok,
-    f"{cur_before} → {cur_after}（期望 {base_v}），sha 不变={sha_ok}")
+
+if prev:
+    sha_ok = sha_of(prev) == prev_sha_before
+    rec("T2 回滚", r.get("ok") is True and cur_after == prev and sha_ok,
+        f"{cur_before} → {cur_after}（期望 {prev}），sha 不变={sha_ok}")
+else:
+    rec("T2 回滚（无上一版）", r.get("ok") is False and cur_after == cur_before,
+        f"无上一版时回滚必须被拒：ok={r.get('ok')}，current {cur_before}→{cur_after}，"
+        f"理由：{(r.get('error') or '')[:80]}")
 
 # ---------------------------------------------------------------- T4 shim
 print("\n== T4 shim 语义 ==")
@@ -180,8 +194,11 @@ evil_id = "evil-test"
 c["mirrors"] = [m for m in c["mirrors"] if m["id"] != evil_id]
 c["mirrors"].insert(0, {
     "id": evil_id, "name": "投毒镜像（测试）", "kind": "zip",
-    "asset": f"http://127.0.0.1:{port}/{asset}",
-    "sum": f"http://127.0.0.1:{port}/SHASUMS256.txt",
+    # 地址模板必须含 {version}，否则 validateConfig 直接拒收，这条判据会变成
+    # 「配置没生效 → 走了正常镜像 → 装成功」的假阴性。用查询串承载占位符：
+    # SimpleHTTPRequestHandler 会先剥掉 ?query 再定位文件，同一份假资产可复用。
+    "asset": f"http://127.0.0.1:{port}/{asset}?v={{version}}",
+    "sum": f"http://127.0.0.1:{port}/SHASUMS256.txt?v={{version}}",
     "enabled": True, "builtin": False, "note": "验收用",
 })
 # 只留投毒项 + 一个真实源：真实源会被我们临时停用，确保只能走投毒项

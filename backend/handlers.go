@@ -61,8 +61,8 @@ func (a *App) hState(w http.ResponseWriter, r *http.Request) {
 		"paths": map[string]any{
 			"var": a.paths.Var, "versions": a.paths.Versions, "log": a.paths.LogFile,
 		},
-		"config":   cfg,
-		"links":    []linkHealth{linkStatus("bun", a.paths.AppDest), linkStatus("bunx", a.paths.AppDest)},
+		"config":    cfg,
+		"links":     []linkHealth{linkStatus("bun", a.paths.AppDest), linkStatus("bunx", a.paths.AppDest)},
 		"installed": a.store.InstalledVersions(),
 		"busy":      a.jobs.Busy("") != nil,
 	})

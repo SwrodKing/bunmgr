@@ -8,7 +8,7 @@
 appname               = bunmgr
 version               = ${VERSION}
 display_name          = Bun 管理器
-desc                  = "<p><b>Bun 管理器</b>把 bun 运行时的「下载 / 校验 / 切换 / 回滚」做成一个飞牛面板，包本身不含 150 MB 的 bun 二进制。</p><p>装完在桌面点「Bun 管理器」打开：<br/>· <b>概览</b>：当前 bun 版本、node 兼容层、二进制 sha256、来源镜像、<code>/usr/local/bin/bun</code> 链路健康度<br/>· <b>版本</b>：从启用镜像里挑版本，下载→双源 sha256 交叉校验→原子切换；一键回滚上一版<br/>· <b>镜像</b>：内置 npmmirror 二进制镜像 / npmmirror npm 通道 / GitHub 上游 / 两个 GitHub 反代，可启停、排序、测试连通性，也可添加自定义地址（模板含 <code>{version}</code> 即可）<br/>· <b>日志</b>：每次下载、校验、切换的完整记录</p><p>命令入口 <code>/usr/local/bin/bun</code>（<code>bunx</code> 同源）指向包内 shim，shim 转发到当前版本，因此面板里换版本立刻生效，不需要重装 fpk。二进制来源为 <a href='https://github.com/oven-sh/bun'>oven-sh/bun</a>（MIT），下载时校验上游 <code>SHASUMS256.txt</code>，多个校验源不一致即拒绝安装。</p>"
+desc                  = "<p><b>Bun 管理器</b>把 bun 运行时的「下载 / 校验 / 切换 / 回滚」做成一个飞牛面板，包本身不含 150 MB 的 bun 二进制。</p><p>装完在桌面点「Bun 管理器」打开：<br/>· <b>概览</b>：当前 bun 版本、node 兼容层、二进制 sha256、来源镜像、<code>/usr/local/bin/bun</code> 链路健康度<br/>· <b>版本</b>：从启用镜像里挑版本，下载→双源 sha256 交叉校验→原子切换；一键回滚上一版<br/>· <b>镜像</b>：内置 npmmirror 二进制镜像 / npmmirror npm 通道 / GitHub 上游 / 两个 GitHub 反代，可启停、排序、测试连通性，也可添加自定义地址（模板含 <code>{version}</code> 即可）<br/>· <b>扩展</b>：发现声明依赖本应用的扩展应用（A 层，独立 fpk）；安装/删除纯 JS 库并注入 <code>NODE_PATH</code>，脚本里直接 <code>import</code>（B 层）<br/>· <b>日志</b>：每次下载、校验、切换的完整记录</p><p>命令入口 <code>/usr/local/bin/bun</code>（<code>bunx</code> 同源）指向包内 shim，shim 转发到当前版本，因此面板里换版本立刻生效，不需要重装 fpk。二进制来源为 <a href='https://github.com/oven-sh/bun'>oven-sh/bun</a>（MIT），下载时校验上游 <code>SHASUMS256.txt</code>，多个校验源不一致即拒绝安装。</p>"
 platform              = ${PLATFORM}
 source                = thirdparty
 

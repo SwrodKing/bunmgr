@@ -1,0 +1,15 @@
+{
+  "id": "bunmgr-ext-skeleton",
+  "displayName": "依赖扩展示例",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "requires": { "bunmgr": ">=0.2.0" },
+  "bunRange": ">=1.4.0",
+  "socket": "bunmgr-ext-skeleton.sock",
+  "panel": {
+    "title": "扩展示例",
+    "url": "/app/bunmgr-ext-skeleton/"
+  },
+  "provides": ["skeleton"],
+  "capabilities": { "runtime": true, "stateFile": true }
+}

@@ -1,0 +1,36 @@
+# fnOS 应用 manifest —— bunmgr 扩展（A 层：独立 fpk，有进程）
+#
+# 这是「主体 + 扩展」架构里扩展侧的最小骨架。复制整个 templates/ext-skeleton/
+# 目录，改三处即可出包：
+#   1. 本文件里的 appname / display_name / 版本文案
+#   2. app/bin/bunmgr-ext-skeleton → 换成你的扩展进程（任何能监听 unix socket 的程序）
+#   3. app/extension.json → 注册清单（id 必须与 appname 完全一致）
+#
+# ⚠ install_dep_apps 只认**分号**分隔：多个依赖写成 `a;b`。
+#   写成逗号 `a,b` 或空格 `a b` 时平台**静默丢弃整条声明**——装成功、依赖列为空、不报错。
+#   2026-12-28 对照实验见 docs/extensions.md 第七节；tests/accept.sh 里有静态检查兜住它。
+appname               = bunmgr-ext-skeleton
+version               = ${VERSION}
+display_name          = 依赖扩展示例
+desc                  = "<p><b>bunmgr 扩展示例</b>：演示扩展如何声明对主体的依赖、如何向主体借 bun 运行时、如何在自己 payload 根放注册清单。</p><p>这不是可用的功能扩展，只作脚手架。真正的扩展应复制本目录后替换 <code>app/bin/</code> 下的进程与 <code>app/ui/</code> 下的界面。</p>"
+platform              = ${PLATFORM}
+source                = thirdparty
+
+maintainer            = SwrodKing
+maintainer_url        = https://github.com/SwrodKing/bunmgr
+distributor           = SwrodKing
+distributor_url       = https://github.com/SwrodKing/bunmgr
+source_author         = SwrodKing
+source_author_url     = https://github.com/SwrodKing/bunmgr
+
+# ↓↓↓ 关键一行：声明依赖主体。应用中心保证安装顺序，并在依赖未装时硬失败。
+#     但它**不会**在卸载主体时保护你 —— 平台没有任何卸载校验（实测），
+#     主体被卸掉后本扩展会留在那里，运行时借不到、面板入口 404。
+install_dep_apps      = bunmgr
+
+desktop_uidir         = ui
+desktop_applaunchname = bunmgr-ext-skeleton.Application
+ctl_stop              = true
+checkport             = false
+disable_authorization_path = true
+changelog             = ${CHANGELOG}

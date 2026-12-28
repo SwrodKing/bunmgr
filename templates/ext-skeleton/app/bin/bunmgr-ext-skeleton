@@ -1,0 +1,59 @@
+#!/bin/bash
+# ==============================================================================
+# 扩展示例进程 —— 只做一件事：把「我拿到了主体的 bun 运行时」这件事证明给人看。
+#
+# 真正的扩展通常是一个长期运行的服务：监听自己的 unix socket，把面板网关反代
+# 过来的请求转给自己的业务逻辑。这里为了最小可运行，做成「先验证运行时、再起一个
+# 只回显状态的 socket 服务」。
+#
+# 借运行时的判据（也是所有扩展都该照抄的三行）：
+#   1. 主体的 PKGVAR 目录别的应用用户进不去（实测 drwxrwx---），所以**不能**直接
+#      去读 /var/apps/bunmgr/var/runtime/current；
+#   2. 唯一稳定入口是主体 payload 里的 shim：/var/apps/bunmgr/target/bin/bun；
+#   3. 该 shim 会自己找到当前版本并 exec 过去，所以扩展永远拿到「主体当前选的版本」，
+#      主体换版本、扩展不用重启。
+# ==============================================================================
+set -u
+
+APPNAME="bunmgr-ext-skeleton"
+APPDEST="${TRIM_APPDEST:-/var/apps/$APPNAME/target}"
+PKGVAR="${TRIM_PKGVAR:-/var/apps/$APPNAME/var}"
+MAIN_BIN="/var/apps/bunmgr/target/bin/bun"
+SOCK="$APPDEST/$APPNAME.sock"
+LOG="$PKGVAR/info.log"
+
+mkdir -p "$PKGVAR" 2>/dev/null || true
+
+log() { printf '%s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" >>"$LOG" 2>/dev/null || true; }
+
+# ── 1. 借运行时 ─────────────────────────────────────────────────────────────
+BUN_VER=""
+if [ -x "$MAIN_BIN" ]; then
+  BUN_VER="$("$MAIN_BIN" --version 2>/dev/null || true)"
+fi
+if [ -n "$BUN_VER" ]; then
+  log "主体运行时可用：bun $BUN_VER（经 $MAIN_BIN）"
+else
+  # 这不是启动失败：主体可能还在后台下运行时。扩展应当仍能提供自己的界面，
+  # 只把「依赖运行时的功能」标为不可用——绝不能因为借不到就整个起不来。
+  log "主体运行时暂不可用（$MAIN_BIN 不可执行），功能降级运行"
+fi
+
+# ── 2. 起一个最小 socket 服务（面板据此判定 ready）────────────────────────────
+rm -f "$SOCK" 2>/dev/null || true
+exec "$MAIN_BIN" -e '
+const sockPath = process.argv[1];
+const bunVer = process.argv[2] || "unavailable";
+Bun.serve({
+  unix: sockPath,
+  fetch() {
+    return Response.json({
+      ok: true,
+      extension: "bunmgr-ext-skeleton",
+      borrowedBun: bunVer,
+      pid: process.pid,
+    });
+  },
+});
+console.log("listening on " + sockPath + " (borrowed bun " + bunVer + ")");
+' "$SOCK" "$BUN_VER" >>"$LOG" 2>&1

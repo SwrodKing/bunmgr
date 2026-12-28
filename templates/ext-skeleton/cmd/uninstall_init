@@ -1,0 +1,13 @@
+#!/bin/bash
+# 卸载前：只记一笔用户选择，真正动手在 uninstall_callback。
+#
+# 注意：本脚本的退出码**拦不住**卸载（2026-12-28 实测，uninstall_init 与
+# uninstall_callback 双双 exit 1 时应用中心照样删干净）。所以这里不做任何
+# "拒绝卸载"的尝试，只做记录。
+set -u
+MODE="${wizard_uninstall_mode:-keep}"
+LOG="${TRIM_TEMP_LOGFILE:-}"
+[ -n "$LOG" ] && printf '%s - [uninstall] 选择：%s\n' \
+  "$(date '+%Y-%m-%d %H:%M:%S')" "$MODE" >>"$LOG" 2>/dev/null
+echo "[uninstall] 卸载方式：$MODE"
+exit 0

@@ -1,7 +1,24 @@
 #!/bin/bash
-# bunmgr · bunx 命令入口 shim —— 与 bin/bun 完全同源，靠 argv[0] 让 bun 走 `bun x`。
-# 内容必须与 bin/bun 一致（改一处就两处一起改）；分开两个文件是因为
-# 平台 usr-local-linker 按文件名逐个建链接，软链在 fpk 里不保证被保留。
+# ==============================================================================
+# bunmgr · bun 命令入口 shim（bun / bunx 同一个内容，靠 argv[0] 区分）
+#
+# 为什么要有它：bun 二进制不随 fpk 发布，它躺在 $TRIM_PKGVAR/runtime/versions/<ver>，
+# 由面板随时替换。平台 usr-local-linker 只认 payload 里的固定文件，所以入口放这里，
+# 由 shim 每次转发到「当前版本」——换版本不需要重装 fpk。
+#
+# 找运行时的两条线索（依次尝试）：
+#   1. payload 旁的 runtime-root 指针文件（安装/升级时写入，值 = 运行时根目录绝对路径）
+#   2. /var/apps/bunmgr/var/runtime —— 平台固定软链，指向 @appdata/bunmgr
+#
+# argv[0] 必须原样带过去：bun 靠它判断自己是不是被当成 `bunx` / `node` 调用，
+# 用 `exec -a` 保住，所以这里必须是 bash 而不是 dash。
+#
+# 另外把 <var>/lib 注入 NODE_PATH —— 这是「B 层库扩展」的生效点。
+# 库装在 <var>/lib/<id>/（有 package.json），于是任意脚本里 `import "id"`
+# 直接解析到它，等价于 Python 的 site-packages，但零进程零 socket。
+# 用 NODE_PATH 而不是软链进 node_modules：软链会在项目目录里留痕，
+# 且换库版本时要把所有项目的链接挨个改一遍。
+# ==============================================================================
 set -u
 
 me=$(basename -- "$0")
@@ -17,6 +34,20 @@ if [ -z "$root" ] && [ -d /var/apps/bunmgr/var/runtime ]; then
 fi
 
 bin="${root:-/dev/null}/current/bin/bun"
+
+# 库扩展目录：<var>/runtime 的兄弟目录 <var>/lib（与主体 Paths.Lib 一致）。
+# 只在目录存在时注入，避免给 bun 一个空路径项（空项在某些版本里会被当成 cwd）。
+if [ -n "$root" ]; then
+  libdir="$(dirname -- "$root")/lib"
+  if [ -d "$libdir" ]; then
+    if [ -n "${NODE_PATH:-}" ]; then
+      NODE_PATH="$libdir:$NODE_PATH"
+    else
+      NODE_PATH="$libdir"
+    fi
+    export NODE_PATH
+  fi
+fi
 
 if [ ! -x "$bin" ]; then
   cat >&2 <<EOF
