@@ -93,8 +93,38 @@
               "size": 3244542
             }
           }
+        },
+        "0.3.0": {
+          "changelog": "跟随发布 0.3.0",
+          "updated_at": "2026-12-29T00:44:54Z",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/SwrodKing/bunmgr/releases/download/v0.3.0/bunmgr-0.3.0-x86.fpk",
+              "sha256": "405d5d809e7bc0a17822edf8cc385e35f6de6711c96c0fc3ece284d1a68ddb5b",
+              "size": 3582828
+            },
+            "arm": {
+              "download_url": "https://github.com/SwrodKing/bunmgr/releases/download/v0.3.0/bunmgr-0.3.0-arm.fpk",
+              "sha256": "3729d02669f4bf33fb2aff73dbafd8f834f8bcf728839f8a2423d16f4d225bd7",
+              "size": 3253101
+            }
+          }
         }
       }
     }
-  }
+  },
+  "extensions": [
+    {
+      "id": "bunmgr-ext-skeleton",
+      "displayName": "依赖扩展示例",
+      "version": "0.1.0",
+      "summary": "脚手架示例：演示如何声明对主体的依赖、向主体借 bun 运行时、在自己 payload 根放注册清单。装上即可在「扩展」页看到就绪状态。",
+      "sourceUrl": "https://github.com/SwrodKing/bunmgr/tree/main/templates/ext-skeleton",
+      "provides": [
+        "skeleton"
+      ],
+      "bunRange": ">=1.4.0",
+      "requires": ">=0.2.0"
+    }
+  ]
 }
