@@ -193,6 +193,21 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
       </thead><tbody></tbody></table>
     </div>
     <div class="card">
+      <h2>扩展目录（可装什么）</h2>
+      <div class="hint" style="margin-bottom:8px">
+        平台没有扩展商店：本机 Moo 目录 2304 个应用、128 个源里
+        <span class="mono">install_dep_apps</span> 出现 0 次，商店看不出“这是谁的扩展”。
+        所以这张表由本仓库索引的 <span class="mono">extensions</span> 段承载，与本机已装清单做差集。
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <button class="btn" id="btnRefreshCat">刷新目录</button>
+        <span class="hint" id="catSource"></span>
+      </div>
+      <table id="catTbl"><thead>
+        <tr><th>扩展</th><th style="width:90px">目录版本</th><th style="width:90px">状态</th><th>来源 / 说明</th></tr>
+      </thead><tbody></tbody></table>
+    </div>
+    <div class="card">
       <h2>库扩展（B 层：纯 JS/TS，无进程）</h2>
       <div class="hint" style="margin-bottom:8px">
         落在 <span class="mono" id="libDirHint">—</span>，由 bun 入口 shim 通过
@@ -598,15 +613,59 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
   $("#btnReloadLog").addEventListener("click", loadLog);
 
   /* ---------------- 扩展 ---------------- */
+  // 后端 scanExtensions 的 7 态。名字必须与 backend/extensions.go 的 State 取值一一对应，
+  // 否则面板会把「未就绪」显示成「未知」——旧版这里还留着 not-registered / app-missing
+  // 两个早被后端删掉的状态，属于永远命不中的死键。
   var EXT_STATE = {
     "ready":           ["ok",   "就绪"],
-    "not-registered":  ["warn", "未注册"],
-    "app-missing":     ["warn", "应用已不在"],
+    "dep-missing":     ["err",  "未声明依赖"],
+    "manifest-missing":["warn", "缺注册清单"],
+    "manifest-bad":    ["err",  "清单异常"],
     "api-too-new":     ["err",  "契约过新"],
-    "socket-missing":  ["warn", "socket 未就绪"],
-    "runtime-missing": ["warn", "缺运行时"],
-    "broken":          ["err",  "异常"]
+    "socket-missing":  ["warn", "socket 未起"],
+    "runtime-missing": ["warn", "缺运行时"]
   };
+  var CAT_STATE = {
+    "installed":     ["ok",   "已装"],
+    "installable":   ["",     "可装"],
+    "incompatible":  ["warn", "版本不符"],
+    "unknown":       ["hint", "待确认"]
+  };
+
+  function renderCatalog(cat){
+    cat = cat || {};
+    var list = cat.available || [];
+    var src = {remote: "远端最新", cache: "本地缓存", none: "不可用"}[cat.source] || (cat.source || "—");
+    var tail = [];
+    if (cat.fetchedAt) tail.push("抓取于 " + new Date(cat.fetchedAt).toLocaleString());
+    if (cat.note) tail.push(cat.note);
+    $("#catSource").textContent = src + (tail.length ? " · " + tail.join(" · ") : "");
+    $("#catSource").className = "hint " + (cat.source === "none" ? "warn" : "");
+
+    var nInstallable = list.filter(function(x){ return x.state === "installable"; }).length;
+    var tb = $("#catTbl tbody");
+    tb.innerHTML = list.map(function(c){
+      var st = CAT_STATE[c.state] || ["hint", c.state || "未知"];
+      var right = [];
+      if (c.sourceUrl){
+        right.push('<div class="mono hint" style="word-break:break-all">' + esc(c.sourceUrl) + '</div>');
+      }
+      if (c.requires) right.push('<div class="hint">需要管理器 ' + esc(c.requires) + '</div>');
+      if (c.bunRange) right.push('<div class="hint">需要 bun ' + esc(c.bunRange) + '</div>');
+      if (c.note) right.push('<div class="hint">' + esc(c.note) + '</div>');
+      var act = c.state === "installable" && c.sourceUrl
+        ? '<button class="btn" data-copysrc="' + esc(c.sourceUrl) + '">复制源地址</button>'
+        : '';
+      return '<tr>' +
+        '<td><b>' + esc(c.displayName || c.id) + '</b><div class="hint mono">' + esc(c.id) + '</div>' +
+          (c.summary ? '<div class="hint">' + esc(c.summary) + '</div>' : '') + '</td>' +
+        '<td class="mono">' + esc(c.version || "—") + '</td>' +
+        '<td class="' + st[0] + '">' + esc(st[1]) + '</td>' +
+        '<td>' + (right.join("") || '<span class="hint">—</span>') + act + '</td>' +
+      '</tr>';
+    }).join("") || '<tr><td colspan="4" class="hint">目录里还没有登记任何扩展</td></tr>';
+    return nInstallable;
+  }
 
   function loadExt(){
     api("api/extensions").then(function(r){
@@ -614,9 +673,10 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
       $("#extDirHint").textContent = r.manifestName || "extension.json";
       $("#extRootHint").textContent = r.appsRoot || "/var/apps";
       $("#libDirHint").textContent = r.libDir || "—";
+      var nCat = renderCatalog(r.catalog);
       $("#extCount").textContent = list.length
-        ? ("共 " + list.length + " 个，契约版本上限 " + r.maxApiVersion)
-        : "还没有任何扩展。安装一个声明 install_dep_apps = bunmgr 的应用后出现在这里。";
+        ? ("已装 " + list.length + " 个，契约版本上限 " + r.maxApiVersion + (nCat ? "；目录另有 " + nCat + " 个可装" : ""))
+        : ("还没有装任何扩展" + (nCat ? "；目录里有 " + nCat + " 个可装" : ""));
       var tb = $("#extTbl tbody");
       tb.innerHTML = list.map(function(e){
         var st = EXT_STATE[e.state] || ["err", e.state || "未知"];
@@ -627,8 +687,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
         var meta = [];
         if (e.provides && e.provides.length) meta.push("提供：" + e.provides.join("/"));
         if (e.bunRange) meta.push("需要 bun " + e.bunRange);
-        if (!e.registered) meta.push("无注册清单");
-        if (!e.appInstalled) meta.push("平台无此应用");
+        if (e.depDeclared) meta.push("已声明依赖本应用");
         return '<tr>' +
           '<td><b>' + name + '</b><div class="hint mono">' + esc(e.id) + '</div></td>' +
           '<td class="mono">' + esc(e.version || e.appVersion || "—") + '</td>' +
@@ -639,6 +698,18 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
       }).join("") || '<tr><td colspan="4" class="hint">（空）</td></tr>';
     }).catch(function(e){ toast("读扩展清单失败：" + e.message, true); });
   }
+
+  function refreshCatalog(){
+    var btn = $("#btnRefreshCat");
+    btn.disabled = true;
+    api("api/extensions?action=refresh", { method:"POST", body:{} }).then(function(r){
+      renderCatalog(r.catalog);
+      toast("目录已刷新");
+    }).catch(function(e){
+      toast("刷新目录失败：" + e.message, true);
+    }).then(function(){ btn.disabled = false; loadExt(); });
+  }
+  $("#btnRefreshCat").addEventListener("click", refreshCatalog);
 
   function loadLib(){
     api("api/lib").then(function(r){
@@ -693,10 +764,30 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px;margin-top:8px}
   $("#btnReloadLib").addEventListener("click", loadLib);
   $("#btnAddLib").addEventListener("click", installLib);
 
+  // 刷新目录：强制重新拉远端索引（绕过 5 分钟 TTL）。
+  // 拉失败不抹掉已有清单——后端会把「用缓存 + 失败原因」一起返回，面板照常可读。
+  $("#btnRefreshCat").addEventListener("click", function(){
+    var el = $("#catSource");
+    el.textContent = "刷新中…";
+    api("api/extensions?action=refresh", { method:"POST", body:{} }).then(function(r){
+      renderCatalog(r.catalog);
+      toast("目录已刷新");
+    }).catch(function(e){ el.textContent = "刷新失败：" + e.message; toast(e.message, true); });
+  });
+
   document.addEventListener("click", function(ev){
     var t = ev.target;
     if (!(t instanceof HTMLElement)) return;
-    if (t.dataset.librm){
+    if (t.dataset.copysrc){
+      // 复制源地址而不是直接跳转：装扩展必须走应用中心，面板没有安装权限。
+      var url = t.dataset.copysrc;
+      var done = function(){ toast("源地址已复制，粘到「应用中心 → 应用源」即可安装"); };
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(url).then(done).catch(function(){ toast(url); });
+      } else {
+        toast(url);
+      }
+    } else if (t.dataset.librm){
       if (!confirm("删除库 " + t.dataset.librm + "？")) return;
       api("api/lib?action=remove", { method:"POST", body:{ id: t.dataset.librm } }).then(function(){
         toast("已删除"); loadLib();

@@ -1,0 +1,16 @@
+{
+  "_note": "bunmgr 扩展目录。由 tools/gen-index.py 写进 fnpack.json 的 extensions 段，主体在「扩展」页读它。新增一条 = 加一个对象，不要在 fnpack.json 里手改（那是 CI 生成的，会被覆盖）。",
+  "schema": 1,
+  "extensions": [
+    {
+      "id": "bunmgr-ext-skeleton",
+      "displayName": "依赖扩展示例",
+      "version": "0.1.0",
+      "summary": "脚手架示例：演示如何声明对主体的依赖、向主体借 bun 运行时、在自己 payload 根放注册清单。装上即可在「扩展」页看到就绪状态。",
+      "sourceUrl": "https://github.com/SwrodKing/bunmgr/tree/main/templates/ext-skeleton",
+      "provides": ["skeleton"],
+      "bunRange": ">=1.4.0",
+      "requires": ">=0.2.0"
+    }
+  ]
+}

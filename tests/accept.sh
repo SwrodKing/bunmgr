@@ -186,6 +186,26 @@ else
     # 判据 3.3：前端可访问
     code=$(curl -s -o /dev/null -w '%{http_code}' --unix-socket "$SOCK" http://x/app/bunmgr/ 2>/dev/null)
     if [ "$code" = "200" ]; then ok "面板前端" "HTTP 200"; else bad "面板前端" "HTTP $code"; fi
+
+    # 判据 3.4：/api/extensions 必须同时给出「已装」与「目录」两段
+    #
+    # 判据取字段存在性而不是条数：目录内容取决于远端索引（可能空、可能离线），
+    # 而 catalog 段本身在就是契约。source 的取值域固定为 remote|cache|none，
+    # 它回答的是「这份目录是哪来的」，与条数无关——两者别混成一条判据。
+    cat=$(curl -s --unix-socket "$SOCK" http://x/api/extensions 2>/dev/null)
+    if printf '%s' "$cat" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+c=d.get("catalog") or {}
+assert isinstance(d.get("extensions"), list), "extensions 不是数组"
+assert c.get("source") in ("remote","cache","none"), "catalog.source 非法：%r" % c.get("source")
+assert isinstance(c.get("available"), list), "catalog.available 不是数组"
+print("%s / %d 条可装" % (c["source"], len(c["available"])))
+' >/dev/null 2>&1; then
+      ok "/api/extensions 两段齐备" "$(printf '%s' "$cat" | python3 -c 'import json,sys;d=json.load(sys.stdin);c=d["catalog"];print("catalog.source=%s，已装 %d，可用 %d"%(c["source"],len(d["extensions"]),len(c["available"])))' 2>/dev/null)"
+    else
+      bad "/api/extensions 两段齐备" "缺 catalog 段或结构不对"
+    fi
   fi
 
   # --------------------------------------------------- 4. 运行时链路（需联网）

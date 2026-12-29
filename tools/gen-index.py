@@ -123,12 +123,36 @@ def main() -> None:
         "packages": packages,
     }
 
+    # ── 3. 扩展目录（extensions 段）───────────────────────────────────────────
+    #
+    # 平台没有扩展商店（2304 个应用、128 个源里 install_dep_apps 出现 0 次），
+    # 所以目录挂在本索引的 extensions 段：主体在运行期取它，与 /var/apps 做差集，
+    # 得出「可装」与「已装」两栏。
+    #
+    # 源文件是仓库根的 extensions.json（人改这个，不手改 fnpack.json）：
+    # 索引由 CI 生成，直接写进 fnpack.json 会在下次发版时被覆盖。
+    # 文件不存在 = 目录为空，不是错误。
+    ext_path = os.environ.get("EXTENSIONS_PATH", "extensions.json")
+    if os.path.isfile(ext_path):
+        with open(ext_path, encoding="utf-8") as fh:
+            try:
+                ext = json.load(fh)
+            except json.JSONDecodeError as exc:
+                die(f"{ext_path} 不是合法 JSON：{exc}")
+        entries = ext.get("extensions", ext) if isinstance(ext, dict) else ext
+        if not isinstance(entries, list):
+            die(f"{ext_path} 里的 extensions 必须是数组")
+        index["extensions"] = entries
+    else:
+        index.setdefault("extensions", [])
+
     with open(INDEX_PATH, "w", encoding="utf-8") as fh:
         json.dump(index, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
 
     print(f"✓ {INDEX_PATH}: {APP} {version}  "
-          + " ".join(f"{p}={v['size']}B/{v['sha256'][:12]}" for p, v in packages.items()))
+          + " ".join(f"{p}={v['size']}B/{v['sha256'][:12]}" for p, v in packages.items())
+          + f"  扩展目录 {len(index.get('extensions') or [])} 条")
 
 
 if __name__ == "__main__":

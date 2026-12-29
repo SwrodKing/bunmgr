@@ -143,9 +143,19 @@ app/bin/<id>             # 扩展进程本体
 | 能力 | 接口 | 说明 |
 |---|---|---|
 | 扩展发现 | `GET /api/extensions` | 只读扫 `/var/apps/*/`，返回状态矩阵 |
+| **扩展目录** | `GET /api/extensions` 的 `catalog` 段 / `POST ?action=refresh` | 「还能装什么」。平台没有扩展商店（2304 个应用、128 个源里 `install_dep_apps` 出现 0 次），所以目录挂本仓库索引的 `extensions` 段，主体运行期取它并与 `/var/apps` 做差集 |
 | 库管理 | `GET/POST /api/lib` | 装（从 registry 或直给 tarball）/ 列 / 删 |
 | 运行时借用 | `/var/apps/bunmgr/target/bin/bun` | shim 自己找当前版本，主体换版本扩展不用重启 |
-| 面板 | 「扩展」页 | A 层清单 + B 层增删 |
+| 面板 | 「扩展」页 | A 层清单 + 扩展目录 + B 层增删 |
+
+目录的四条判据（`backend/catalog.go`）：
+
+1. **只读不写别人的东西**：目录只回答「去哪里能装到」，实际安装仍走应用中心。
+2. **离线必须可用**：远端取不到就用 `catalog-cache.json`，缓存也没有就只显示已装——
+   空目录不等于故障，`source` 字段（`remote|cache|none`）如实告诉面板这份目录是哪来的。
+3. **目录不是真相**：已装与否**只认 `/var/apps`**，目录里的任何 `installed` 标志一概不信。
+4. **显示层宽松、安装层严格**：`requires` 认不出的形态判**放行**，宁可让应用中心在装时报错，
+   也不要把可能能用的扩展藏掉。反之 `requires` 可解析且不满足时判 `incompatible`。
 
 **不给扩展的能力**（刻意）：不能改主体 `config.json`、不能调用主体的 install 接口、
 不能写主体 `runtime/`。扩展只能读运行时、只能写自己的目录。

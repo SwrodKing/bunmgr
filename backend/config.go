@@ -77,6 +77,10 @@ type Paths struct {
 	Lib string
 	// AppsRoot 是平台的应用目录根（只读）：扫 */manifest 找声明依赖本应用的应用。
 	AppsRoot string
+	// Catalog 是扩展目录的本地缓存（catalog-cache.json）。
+	// 目录内容来自本仓库 fnpack.json 的 extensions 段，离线时回退到这份缓存：
+	// 面板必须能在没网时照常列出「可装什么」，否则一份网络故障就把整页变成空的。
+	Catalog string
 }
 
 // appsRootOrDefault 从环境取应用目录根（验收脚本会在临时目录伪造整棵树）。
@@ -97,6 +101,7 @@ func newPaths(varDir, appDest string) Paths {
 		AppDest:  appDest,
 		Lib:      filepath.Join(varDir, "lib"),
 		AppsRoot: appsRootOrDefault(),
+		Catalog:  filepath.Join(varDir, "catalog-cache.json"),
 	}
 }
 

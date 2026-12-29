@@ -90,6 +90,9 @@ type ExtSnapshot struct {
 	LibDir        string      `json:"libDir"`
 	ManifestName  string      `json:"manifestName"`
 	Note          string      `json:"note"`
+	// Catalog 是「可装什么」那一段。它与 Extensions（已装什么）是两条独立事实：
+	// 前者来自本仓库索引，后者来自 /var/apps。面板把两者并成一张表。
+	Catalog ExtCatalog `json:"catalog"`
 }
 
 // parseDepApps 从 manifest 里取 install_dep_apps，按分号切分。
@@ -282,11 +285,17 @@ func (a *App) scanExtensions() ExtSnapshot {
 		return out[i].ID < out[j].ID
 	})
 
+	// 目录与已装清单在这里交叉：Catalog 段回答「还能装什么」，
+	// Extensions 段回答「装了什么、健不健康」。两者都由本函数一次产出，
+	// 面板只需一次请求就能画出完整的一页。
+	cat := crossCatalog(a.loadCatalog(false), out, a.env.Version)
+
 	return ExtSnapshot{
 		Extensions:    out,
 		MaxAPIVersion: maxExtAPIVersion,
 		AppsRoot:      a.paths.AppsRoot,
 		LibDir:        a.paths.Lib,
 		ManifestName:  extManifestName,
+		Catalog:       cat,
 	}
 }

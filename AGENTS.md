@@ -29,6 +29,8 @@ bun 二进制由面板在运行时下载、校验、原子切换。核心约束�
 | `templates/ext-skeleton/` | 扩展脚手架（复制即出包） | 只做演示，不是可用功能；改它要同步 `docs/extensions.md` 的契约表 |
 | `backend/extensions.go` | A 层扩展发现（只读扫 `/var/apps`） | 绝不要改成往 `$TRIM_PKGVAR/extensions/` 共享目录写——跨应用写不成立，见 `docs/extensions.md` 第二节第 6 条 |
 | `backend/lib.go` + `ext_handlers.go` | B 层库扩展（装/删/扫） | `libIDRe` 是唯一防线：放松一格就等于把 `../runtime` 交给请求方 |
+| `backend/catalog.go` | 扩展目录（「商店」那层） | 平台没有扩展商店（2304 个应用里 `install_dep_apps` 出现 0 次），目录挂在本仓库索引的 `extensions` 段；已装判据只认 `/var/apps` |
+| `extensions.json` | 扩展目录源文件（人改这个） | 别手改 `fnpack.json` 的 `extensions`——索引由 CI 生成，会被下次发版覆盖 |
 
 ## 三、三条不可回退的判据
 
@@ -56,6 +58,9 @@ bash tests/accept.sh
 
 # 扩展能力验收（A 层发现判据矩阵 + B 层库装删 + NODE_PATH import）
 bash tests/accept_ext.sh
+
+# 扩展目录验收（远端索引解析 / 差集 / 版本闸 / 离线回退，自包含）
+python3 tests/accept_catalog.py
 
 # 扩展脚手架出包（复制 templates/ext-skeleton/ 后改三处）
 cd templates/ext-skeleton && fnpack build

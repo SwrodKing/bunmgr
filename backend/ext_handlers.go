@@ -11,10 +11,23 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// GET /api/extensions —— A 层扩展清单（只读，每次重扫）
+// /api/extensions —— A 层扩展清单 + 扩展目录
+//
+//   GET  /api/extensions                  已装清单 + 目录（目录受 5 分钟 TTL 约束）
+//   POST /api/extensions?action=refresh   强制刷新目录（面板「刷新目录」按钮）
+//
+// 只读磁盘 + 只读远端索引，永不写别人的目录。删 fpk 即注销。
 // ---------------------------------------------------------------------------
 
 func (a *App) hExtensions(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		if r.URL.Query().Get("action") != "refresh" {
+			apiErr(w, 400, "只支持 ?action=refresh")
+			return
+		}
+		a.hCatalogRefresh(w, r)
+		return
+	}
 	snap := a.scanExtensions()
 	apiOK(w, snap)
 }
